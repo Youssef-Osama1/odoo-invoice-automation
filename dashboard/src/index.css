@@ -1,0 +1,51 @@
+@import '@fontsource-variable/archivo/wdth.css';
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: 'Archivo Variable', system-ui, sans-serif;
+
+  --color-paper: #f3f4f1;
+  --color-surface: #ffffff;
+  --color-ink: #17181c;
+  --color-muted: #5e6068;
+  --color-concrete: #e3e4df;
+  --color-line: #d4d5cf;
+  --color-cobalt: #2b3fd6;
+  --color-cobalt-dark: #1f2fa8;
+  --color-amber: #a8720a;
+  --color-amber-soft: #f6ecd3;
+  --color-alarm: #c2362f;
+  --color-alarm-soft: #f6dfdc;
+  --color-go: #2e7d4f;
+  --color-go-soft: #dcefe2;
+}
+
+@layer base {
+  html {
+    background: var(--color-paper);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-variation-settings: 'wdth' 100;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-cobalt);
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      transition-duration: 0ms !important;
+      animation-duration: 0ms !important;
+    }
+  }
+}
+
+@utility wordmark {
+  font-variation-settings: 'wdth' 125;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
