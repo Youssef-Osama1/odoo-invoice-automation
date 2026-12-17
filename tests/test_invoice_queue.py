@@ -9,10 +9,12 @@ from app.services.invoice_queue import (
     claim_invoice,
     claim_posting,
     fail_exhausted_invoices,
+    fail_exhausted_postings,
     fail_invoice,
     release_for_retry,
     release_posting_for_retry,
     release_stuck_invoices,
+    release_stuck_postings,
 )
 
 STUCK_AFTER = timedelta(minutes=10)
@@ -271,3 +273,50 @@ def test_fail_invoice_from_posting_only_when_asked(db_session):
 
     fail_invoice(db_session, invoice_id, "blocked", (InvoiceStatus.POSTING,))
     assert db_session.get(Invoice, invoice_id).status is InvoiceStatus.FAILED
+
+
+@pytest.mark.parametrize("status", [InvoiceStatus.APPROVED, InvoiceStatus.POSTING])
+def test_stuck_posting_goes_back_to_approved(db_session, status):
+    invoice_id = add_invoice(db_session, status, minutes_ago=30)
+
+    assert release_stuck_postings(db_session, STUCK_AFTER) == [invoice_id]
+
+    assert db_session.get(Invoice, invoice_id).status is InvoiceStatus.APPROVED
+    assert release_stuck_postings(db_session, STUCK_AFTER) == []
+
+
+@pytest.mark.parametrize(
+    "status",
+    [InvoiceStatus.PENDING_APPROVAL, InvoiceStatus.POSTED, InvoiceStatus.FAILED],
+)
+def test_other_statuses_are_not_released_for_posting(db_session, status):
+    add_invoice(db_session, status, minutes_ago=30)
+
+    assert release_stuck_postings(db_session, STUCK_AFTER) == []
+
+
+def test_recent_postings_are_left_alone(db_session):
+    add_invoice(db_session, InvoiceStatus.POSTING)
+
+    assert release_stuck_postings(db_session, STUCK_AFTER) == []
+
+
+def test_exhausted_posting_is_failed_and_audited(db_session):
+    invoice_id = add_invoice(db_session, InvoiceStatus.POSTING, minutes_ago=30)
+    db_session.execute(
+        text("UPDATE invoices SET post_attempts = :n WHERE id = :id"),
+        {"n": MAX_ATTEMPTS, "id": invoice_id},
+    )
+
+    assert fail_exhausted_postings(db_session, STUCK_AFTER, MAX_ATTEMPTS) == [invoice_id]
+
+    invoice = db_session.get(Invoice, invoice_id)
+    assert invoice.status is InvoiceStatus.FAILED
+    assert invoice.error == "Gave up posting after 3 attempts"
+    assert release_stuck_postings(db_session, STUCK_AFTER) == []
+
+
+def test_posting_with_attempts_left_is_not_failed(db_session):
+    add_invoice(db_session, InvoiceStatus.POSTING, minutes_ago=30)
+
+    assert fail_exhausted_postings(db_session, STUCK_AFTER, MAX_ATTEMPTS) == []

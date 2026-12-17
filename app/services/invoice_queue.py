@@ -110,3 +110,39 @@ def release_posting_for_retry(session: Session, invoice_id: int, error: str) -> 
     released = session.scalar(statement) is not None
     session.commit()
     return released
+
+
+def fail_exhausted_postings(
+    session: Session, older_than: timedelta, max_attempts: int
+) -> list[int]:
+    error = f"Gave up posting after {max_attempts} attempts"
+    statement = (
+        update(Invoice)
+        .where(
+            Invoice.status == InvoiceStatus.POSTING,
+            Invoice.updated_at < func.now() - older_than,
+            Invoice.post_attempts >= max_attempts,
+        )
+        .values(status=InvoiceStatus.FAILED, error=error)
+        .returning(Invoice.id)
+    )
+    invoice_ids = list(session.scalars(statement))
+    for invoice_id in invoice_ids:
+        record_event(session, invoice_id, AuditEvent.FAILED, error=error)
+    session.commit()
+    return invoice_ids
+
+
+def release_stuck_postings(session: Session, older_than: timedelta) -> list[int]:
+    statement = (
+        update(Invoice)
+        .where(
+            Invoice.status.in_((InvoiceStatus.APPROVED, InvoiceStatus.POSTING)),
+            Invoice.updated_at < func.now() - older_than,
+        )
+        .values(status=InvoiceStatus.APPROVED, updated_at=func.now())
+        .returning(Invoice.id)
+    )
+    invoice_ids = list(session.scalars(statement))
+    session.commit()
+    return invoice_ids

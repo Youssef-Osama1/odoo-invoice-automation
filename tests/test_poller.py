@@ -349,3 +349,35 @@ def test_recent_invoices_are_not_swept(db_session, gmail, storage, monkeypatch):
 
     assert run_cycle(gmail, storage, get_settings(), queued.append) == []
     assert queued == []
+
+
+def test_run_cycle_requeues_stuck_postings_separately(db_session, gmail, storage, monkeypatch):
+    monkeypatch.setattr(poller, "SessionLocal", lambda: db_session)
+    stuck = add_upload(db_session, storage, status=InvoiceStatus.POSTING)
+    age(db_session, stuck, 30)
+    queued, posts = [], []
+
+    assert run_cycle(gmail, storage, get_settings(), queued.append, posts.append) == []
+    assert queued == []
+    assert posts == [stuck]
+    db_session.expire_all()
+    assert db_session.get(Invoice, stuck).status is InvoiceStatus.APPROVED
+
+
+def test_posting_sweep_failure_does_not_stop_the_poll(
+    db_session, gmail, service, storage, monkeypatch, caplog
+):
+    monkeypatch.setattr(poller, "SessionLocal", lambda: db_session)
+
+    def broken(session, settings):
+        raise RuntimeError("database hiccup")
+
+    monkeypatch.setattr(poller, "sweep_postings", broken)
+    service.attachments["att-1"] = VOID_PDF
+    service.put_in_inbox(raw_message("m1", [pdf_part("VOID-1001.pdf", "att-1")]))
+
+    with caplog.at_level(logging.ERROR, logger="app.worker.poller"):
+        new_ids = run_cycle(gmail, storage, get_settings(), [].append, [].append)
+
+    assert len(new_ids) == 1
+    assert "Posting sweep failed" in caplog.text

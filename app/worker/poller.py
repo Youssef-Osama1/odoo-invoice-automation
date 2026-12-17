@@ -11,9 +11,14 @@ from app.core.database import SessionLocal
 from app.core.logging import setup_logging
 from app.models.enums import InvoiceSource
 from app.services.intake import IntakeError, receive_invoice
-from app.services.invoice_queue import fail_exhausted_invoices, release_stuck_invoices
+from app.services.invoice_queue import (
+    fail_exhausted_invoices,
+    fail_exhausted_postings,
+    release_stuck_invoices,
+    release_stuck_postings,
+)
 from app.services.storage import FileStorage
-from app.worker.enqueue import enqueue_invoice
+from app.worker.enqueue import enqueue_invoice, enqueue_posting
 
 logger = logging.getLogger(__name__)
 
@@ -89,14 +94,27 @@ def sweep(session: Session, settings: Settings) -> list[int]:
     return stuck_ids
 
 
+def sweep_postings(session: Session, settings: Settings) -> list[int]:
+    stuck_after = timedelta(minutes=settings.stuck_after_minutes)
+    failed_ids = fail_exhausted_postings(session, stuck_after, settings.max_attempts)
+    if failed_ids:
+        logger.error("Gave up posting %d invoices: %s", len(failed_ids), failed_ids)
+    stuck_ids = release_stuck_postings(session, stuck_after)
+    if stuck_ids:
+        logger.warning("Requeued posting of %d invoices: %s", len(stuck_ids), stuck_ids)
+    return stuck_ids
+
+
 def run_cycle(
     gmail: GmailClient,
     storage: FileStorage,
     settings: Settings,
     enqueue: Callable[[int], bool] = enqueue_invoice,
+    enqueue_post: Callable[[int], bool] = enqueue_posting,
 ) -> list[int]:
     stuck_ids: list[int] = []
     new_ids: list[int] = []
+    posting_ids: list[int] = []
     with SessionLocal() as session:
         try:
             stuck_ids = sweep(session, settings)
@@ -104,12 +122,19 @@ def run_cycle(
             session.rollback()
             logger.exception("Sweep failed, will retry next cycle")
         try:
+            posting_ids = sweep_postings(session, settings)
+        except Exception:
+            session.rollback()
+            logger.exception("Posting sweep failed, will retry next cycle")
+        try:
             new_ids = poll_once(gmail, session, storage, settings.max_invoice_bytes)
         except Exception:
             session.rollback()
             logger.exception("Poll failed, will retry next cycle")
     for invoice_id in stuck_ids + new_ids:
         enqueue(invoice_id)
+    for invoice_id in posting_ids:
+        enqueue_post(invoice_id)
     if new_ids:
         logger.info("Queued %d new invoices: %s", len(new_ids), new_ids)
     return stuck_ids + new_ids
