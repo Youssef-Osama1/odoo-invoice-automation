@@ -10,6 +10,7 @@ import { AuthProvider, useAuth } from '@/lib/auth'
 import { InvoiceDetail } from '@/pages/InvoiceDetail'
 import { Invoices } from '@/pages/Invoices'
 import { Login } from '@/pages/Login'
+import { Vendors } from '@/pages/Vendors'
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: true } },
@@ -34,6 +35,7 @@ const router = createBrowserRouter([
       { index: true, element: <Navigate to="/invoices" replace /> },
       { path: 'invoices', element: <Invoices /> },
       { path: 'invoices/:id', element: <InvoiceDetail /> },
+      { path: 'vendors', element: <Vendors /> },
     ],
   },
   { path: '*', element: <Navigate to="/invoices" replace /> },
