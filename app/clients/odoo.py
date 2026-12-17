@@ -1,0 +1,45 @@
+from typing import Any
+
+import httpx
+
+from app.core.config import get_settings
+
+
+class OdooError(Exception):
+    pass
+
+
+class OdooClient:
+    def __init__(self, http: httpx.Client) -> None:
+        self._http = http
+
+    def call(self, model: str, method: str, **params: Any) -> Any:
+        response = self._http.post(f"/json/2/{model}/{method}", json=params)
+        if response.is_error:
+            raise OdooError(f"{model}.{method} failed ({response.status_code}): {response.text}")
+        return response.json()
+
+    def search_read(
+        self,
+        model: str,
+        domain: list,
+        fields: list[str],
+        limit: int | None = None,
+    ) -> list[dict[str, Any]]:
+        params: dict[str, Any] = {"domain": domain, "fields": fields}
+        if limit is not None:
+            params["limit"] = limit
+        return self.call(model, "search_read", **params)
+
+
+def build_odoo_client() -> OdooClient:
+    settings = get_settings()
+    http = httpx.Client(
+        base_url=settings.odoo_url,
+        headers={
+            "Authorization": f"bearer {settings.odoo_api_key.get_secret_value()}",
+            "X-Odoo-Database": settings.odoo_db,
+        },
+        timeout=30,
+    )
+    return OdooClient(http)
