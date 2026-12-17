@@ -150,3 +150,20 @@ def test_build_odoo_client_keeps_base_url_and_database_with_given_key(odoo_setti
 
     assert str(client._http.base_url) == "http://odoo.example:8069"
     assert client._http.headers["X-Odoo-Database"] == "company"
+
+
+def test_create_sends_one_record_and_returns_its_id():
+    requests = []
+    client = make_client(recording_handler(requests, [42]))
+
+    assert client.create("account.move", {"ref": "INV-1"}) == 42
+    assert requests[0].url == f"{BASE_URL}/json/2/account.move/create"
+    assert json.loads(requests[0].content) == {"vals_list": [{"ref": "INV-1"}]}
+
+
+def test_read_sends_ids_and_fields():
+    requests = []
+    client = make_client(recording_handler(requests, [{"id": 42, "state": "draft"}]))
+
+    assert client.read("account.move", [42], ["state"]) == [{"id": 42, "state": "draft"}]
+    assert json.loads(requests[0].content) == {"ids": [42], "fields": ["state"]}

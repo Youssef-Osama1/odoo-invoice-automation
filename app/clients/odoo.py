@@ -35,6 +35,12 @@ class OdooClient:
             params["limit"] = limit
         return self.call(model, "search_read", **params)
 
+    def create(self, model: str, vals: dict[str, Any]) -> int:
+        return self.call(model, "create", vals_list=[vals])[0]
+
+    def read(self, model: str, ids: list[int], fields: list[str]) -> list[dict[str, Any]]:
+        return self.call(model, "read", ids=ids, fields=fields)
+
 
 def build_odoo_client(api_key: SecretStr | None = None) -> OdooClient:
     settings = get_settings()
