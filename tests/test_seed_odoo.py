@@ -8,7 +8,15 @@ from pydantic import SecretStr
 from app.clients.odoo import OdooClient, OdooError
 from app.core.config import Settings
 from scripts import seed_odoo
-from scripts.seed_odoo import COMPANY_NAME, seed_company
+from scripts.seed_odoo import (
+    COMPANY_NAME,
+    VENDORS,
+    find_country_id,
+    seed_company,
+    seed_vendors,
+)
+
+EGYPT_ID = 65
 
 
 class FakeOdoo:
@@ -16,6 +24,8 @@ class FakeOdoo:
         self.company_id = company_id
         self.fail_write = fail_write
         self.calls: list[tuple[str, dict]] = []
+        self.partners: list[dict] = []
+        self.next_partner_id = 100
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path.removeprefix("/json/2/")
@@ -27,7 +37,24 @@ class FakeOdoo:
             if self.fail_write:
                 return httpx.Response(403, json={"message": "Access Denied"})
             return httpx.Response(200, json=True)
+        if path == "res.country/search_read":
+            code = body["domain"][0][2]
+            return httpx.Response(200, json=[{"id": EGYPT_ID}] if code == "EG" else [])
+        if path == "res.partner/search_read":
+            vat = body["domain"][0][2]
+            found = [{"id": p["id"]} for p in self.partners if p["vat"] == vat]
+            return httpx.Response(200, json=found[: body.get("limit")])
+        if path == "res.partner/create":
+            ids = []
+            for vals in body["vals_list"]:
+                self.partners.append({**vals, "id": self.next_partner_id})
+                ids.append(self.next_partner_id)
+                self.next_partner_id += 1
+            return httpx.Response(200, json=ids)
         return httpx.Response(404, json={"message": f"unexpected {path}"})
+
+    def creates(self) -> list[dict]:
+        return [body for path, body in self.calls if path == "res.partner/create"]
 
     def client(self) -> OdooClient:
         transport = httpx.MockTransport(self.handler)
@@ -136,3 +163,110 @@ def test_main_seeds_company(patched_main):
     run("admin-key")
 
     assert ("res.company/write", {"ids": [1], "vals": {"name": "GenZ's"}}) in fake.calls
+
+
+def test_find_country_id_searches_by_code():
+    fake = FakeOdoo()
+
+    assert find_country_id(fake.client(), "EG") == EGYPT_ID
+    assert fake.calls[0] == (
+        "res.country/search_read",
+        {"domain": [["code", "=", "EG"]], "fields": ["id"], "limit": 1},
+    )
+
+
+def test_vendors_have_unique_names_and_tax_ids():
+    names = [v["name"] for v in VENDORS]
+    vats = [v["vat"] for v in VENDORS]
+
+    assert len(VENDORS) == 6
+    assert len(set(names)) == len(names)
+    assert len(set(vats)) == len(vats)
+
+
+@pytest.mark.parametrize("vendor", VENDORS, ids=lambda v: v["name"])
+def test_vendor_tax_id_is_nine_digits_starting_with_000(vendor):
+    assert len(vendor["vat"]) == 9
+    assert vendor["vat"].isdigit()
+    assert vendor["vat"].startswith("000")
+
+
+def test_seed_vendors_creates_every_vendor_as_egyptian_supplier_company():
+    fake = FakeOdoo()
+
+    seed_vendors(fake.client(), EGYPT_ID)
+
+    created = [body["vals_list"][0] for body in fake.creates()]
+    assert [v["name"] for v in created] == [v["name"] for v in VENDORS]
+    for vals, vendor in zip(created, VENDORS, strict=True):
+        assert vals == {
+            "name": vendor["name"],
+            "vat": vendor["vat"],
+            "is_company": True,
+            "supplier_rank": 1,
+            "country_id": EGYPT_ID,
+        }
+
+
+def test_seed_vendors_looks_up_each_vendor_by_tax_id():
+    fake = FakeOdoo()
+
+    seed_vendors(fake.client(), EGYPT_ID)
+
+    searched = [body["domain"] for path, body in fake.calls if path == "res.partner/search_read"]
+    assert searched == [[["vat", "=", v["vat"]]] for v in VENDORS]
+
+
+def test_seed_vendors_returns_name_to_id_map():
+    fake = FakeOdoo()
+
+    vendor_ids = seed_vendors(fake.client(), EGYPT_ID)
+
+    assert list(vendor_ids) == [v["name"] for v in VENDORS]
+    assert sorted(vendor_ids.values()) == [p["id"] for p in fake.partners]
+
+
+def test_seed_vendors_is_safe_to_run_twice():
+    fake = FakeOdoo()
+    client = fake.client()
+
+    first = seed_vendors(client, EGYPT_ID)
+    second = seed_vendors(client, EGYPT_ID)
+
+    assert len(fake.creates()) == len(VENDORS)
+    assert len(fake.partners) == len(VENDORS)
+    assert second == first
+
+
+def test_seed_vendors_skips_existing_and_creates_missing():
+    fake = FakeOdoo()
+    existing = VENDORS[0]
+    fake.partners.append({**existing, "id": 7})
+
+    vendor_ids = seed_vendors(fake.client(), EGYPT_ID)
+
+    assert vendor_ids[existing["name"]] == 7
+    created_names = [body["vals_list"][0]["name"] for body in fake.creates()]
+    assert existing["name"] not in created_names
+    assert len(created_names) == len(VENDORS) - 1
+
+
+def test_seed_vendors_logs_only_created_vendors(caplog):
+    fake = FakeOdoo()
+    fake.partners.append({**VENDORS[0], "id": 7})
+
+    with caplog.at_level(logging.INFO, logger="scripts.seed_odoo"):
+        seed_vendors(fake.client(), EGYPT_ID)
+
+    assert f"Vendor {VENDORS[0]['name']} created" not in caplog.text
+    assert f"Vendor {VENDORS[1]['name']} created" in caplog.text
+
+
+def test_main_seeds_vendors_with_egypt(patched_main):
+    run, _, fake = patched_main
+
+    run("admin-key")
+
+    created = [body["vals_list"][0] for body in fake.creates()]
+    assert len(created) == len(VENDORS)
+    assert all(vals["country_id"] == EGYPT_ID for vals in created)
