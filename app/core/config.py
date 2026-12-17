@@ -17,6 +17,9 @@ class Settings(BaseSettings):
     odoo_admin_api_key: SecretStr | None = None
     storage_dir: Path = Path("storage/invoices")
     max_invoice_bytes: int = 10 * 1024 * 1024
+    google_client_id: str | None = None
+    google_client_secret: SecretStr | None = None
+    google_refresh_token: SecretStr | None = None
 
 
 @lru_cache

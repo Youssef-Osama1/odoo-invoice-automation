@@ -19,6 +19,8 @@ def clean_env(monkeypatch):
     monkeypatch.delenv("LOG_LEVEL", raising=False)
     monkeypatch.delenv("ODOO_ADMIN_API_KEY", raising=False)
     monkeypatch.delenv("STORAGE_DIR", raising=False)
+    for key in ("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REFRESH_TOKEN"):
+        monkeypatch.delenv(key, raising=False)
     for key, value in REQUIRED_ENV.items():
         monkeypatch.setenv(key, value)
 
@@ -133,3 +135,21 @@ def test_storage_dir_can_be_set(monkeypatch):
 
 def test_max_invoice_bytes_defaults_to_10_mb():
     assert Settings(_env_file=None).max_invoice_bytes == 10 * 1024 * 1024
+
+
+def test_google_credentials_are_optional():
+    settings = Settings(_env_file=None)
+
+    assert settings.google_client_id is None
+    assert settings.google_client_secret is None
+    assert settings.google_refresh_token is None
+
+
+def test_google_secrets_are_hidden_when_printed(monkeypatch):
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "client-secret")
+    monkeypatch.setenv("GOOGLE_REFRESH_TOKEN", "refresh-token")
+    settings = Settings(_env_file=None)
+    printed = f"{settings!r} {settings}"
+
+    assert "client-secret" not in printed
+    assert "refresh-token" not in printed

@@ -14,3 +14,7 @@ wheels/
 
 # Invoice files
 storage/
+
+# Google OAuth
+credentials.json
+token.json
