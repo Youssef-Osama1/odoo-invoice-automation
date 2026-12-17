@@ -153,3 +153,9 @@ def test_google_secrets_are_hidden_when_printed(monkeypatch):
 
     assert "client-secret" not in printed
     assert "refresh-token" not in printed
+
+
+def test_poll_interval_defaults_to_a_minute(monkeypatch):
+    monkeypatch.delenv("POLL_INTERVAL_SECONDS", raising=False)
+
+    assert Settings(_env_file=None).poll_interval_seconds == 60

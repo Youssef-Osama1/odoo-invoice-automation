@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     google_client_id: str | None = None
     google_client_secret: SecretStr | None = None
     google_refresh_token: SecretStr | None = None
+    poll_interval_seconds: int = 60
 
 
 @lru_cache
