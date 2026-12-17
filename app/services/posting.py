@@ -8,8 +8,8 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.clients.odoo import OdooClient
-from app.models import Invoice, InvoiceLine
-from app.models.enums import AuditEvent, ExceptionType, InvoiceStatus
+from app.models import Invoice, InvoiceLine, User
+from app.models.enums import ApprovalDecision, AuditEvent, ExceptionType, InvoiceStatus
 from app.services.audit import record_event
 from app.services.odoo_sync import to_decimal
 from app.services.storage import FileStorage
@@ -19,6 +19,10 @@ PO_LINE_FIELDS = ["product_id", "qty_received", "qty_invoiced", "price_unit"]
 
 
 class PostingBlocked(Exception):
+    pass
+
+
+class NotRetryable(Exception):
     pass
 
 
@@ -223,3 +227,15 @@ def mark_posted(session: Session, invoice: Invoice, bill: dict[str, Any], adopte
         odoo_total=to_decimal(bill["amount_total"]),
         adopted_existing_bill=adopted,
     )
+
+
+def retry_posting(session: Session, invoice: Invoice, user: User) -> None:
+    approved = (
+        invoice.approval is not None and invoice.approval.decision is ApprovalDecision.APPROVED
+    )
+    if invoice.status is not InvoiceStatus.FAILED or not approved:
+        raise NotRetryable("Only an approved invoice whose posting failed can be posted again")
+    record_event(session, invoice.id, AuditEvent.POST_RETRIED, user, previous_error=invoice.error)
+    invoice.status = InvoiceStatus.APPROVED
+    invoice.post_attempts = 0
+    invoice.error = None

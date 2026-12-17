@@ -51,6 +51,7 @@ class AuditEvent(StrEnum):
     APPROVED = "approved"
     REJECTED = "rejected"
     POSTED = "posted"
+    POST_RETRIED = "post_retried"
 
 
 class ApprovalDecision(StrEnum):

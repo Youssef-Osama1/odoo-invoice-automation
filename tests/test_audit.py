@@ -44,6 +44,7 @@ def test_audit_event_values():
         "approved",
         "rejected",
         "posted",
+        "post_retried",
     ]
 
 

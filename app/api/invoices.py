@@ -9,6 +9,7 @@ from app.api.deps import (
     DbSession,
     Enqueue,
     EnqueuePosting,
+    Manager,
     Storage,
 )
 from app.models import Invoice
@@ -37,6 +38,7 @@ from app.services.corrections import NotReviewable, correct_invoice
 from app.services.gl_accounts import UnknownGlAccount, set_gl_account
 from app.services.intake import EmptyFile, FileTooLarge, NotAPdf, receive_invoice
 from app.services.invoice_queries import list_invoices
+from app.services.posting import NotRetryable, retry_posting
 from app.services.validation.findings import Tolerances
 
 router = APIRouter(prefix="/invoices", tags=["invoices"])
@@ -219,4 +221,18 @@ def reject(
     except tuple(DECISION_ERRORS) as error:
         raise HTTPException(DECISION_ERRORS[type(error)], str(error)) from error
     session.commit()
+    return InvoiceDetail.model_validate(invoice)
+
+
+@router.post("/{invoice_id}/post")
+def post_again(
+    invoice_id: int, session: DbSession, enqueue_posting: EnqueuePosting, user: Manager
+) -> InvoiceDetail:
+    invoice = get_invoice_or_404(session, invoice_id, lock=True)
+    try:
+        retry_posting(session, invoice, user)
+    except NotRetryable as error:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error
+    session.commit()
+    enqueue_posting(invoice.id)
     return InvoiceDetail.model_validate(invoice)
