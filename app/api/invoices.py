@@ -1,0 +1,127 @@
+from typing import Annotated
+
+from fastapi import APIRouter, HTTPException, Query, Response, UploadFile, status
+from fastapi.responses import FileResponse
+
+from app.api.deps import AppSettings, CurrentUser, DbSession, Enqueue, Storage
+from app.models import Invoice
+from app.models.enums import InvoiceSource, InvoiceStatus
+from app.schemas.invoice import (
+    AuditEntryRead,
+    InvoiceDetail,
+    InvoicePage,
+    InvoiceRead,
+    InvoiceSummary,
+)
+from app.services.audit import invoice_events
+from app.services.intake import EmptyFile, FileTooLarge, NotAPdf, receive_invoice
+from app.services.invoice_queries import list_invoices
+
+router = APIRouter(prefix="/invoices", tags=["invoices"])
+
+INTAKE_ERRORS = {
+    EmptyFile: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    FileTooLarge: status.HTTP_413_CONTENT_TOO_LARGE,
+    NotAPdf: status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+}
+
+
+def get_invoice_or_404(session: DbSession, invoice_id: int) -> Invoice:
+    invoice = session.get(Invoice, invoice_id)
+    if invoice is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Invoice not found")
+    return invoice
+
+
+@router.post(
+    "/upload",
+    response_model=InvoiceRead,
+    status_code=status.HTTP_201_CREATED,
+    responses={200: {"description": "The same file was already received", "model": InvoiceRead}},
+)
+def upload_invoice(
+    file: UploadFile,
+    response: Response,
+    session: DbSession,
+    storage: Storage,
+    settings: AppSettings,
+    enqueue: Enqueue,
+    user: CurrentUser,
+) -> InvoiceRead:
+    data = file.file.read(settings.max_invoice_bytes + 1)
+    try:
+        result = receive_invoice(
+            session,
+            storage,
+            data,
+            file.filename,
+            InvoiceSource.UPLOAD,
+            settings.max_invoice_bytes,
+            user=user,
+        )
+    except (EmptyFile, FileTooLarge, NotAPdf) as error:
+        raise HTTPException(INTAKE_ERRORS[type(error)], str(error)) from error
+    session.commit()
+    if result.created:
+        enqueue(result.invoice.id)
+    else:
+        response.status_code = status.HTTP_200_OK
+    return InvoiceRead.model_validate(result.invoice)
+
+
+@router.get("")
+def get_invoices(
+    session: DbSession,
+    user: CurrentUser,
+    status: InvoiceStatus | None = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> InvoicePage:
+    rows, total = list_invoices(session, status, limit, offset)
+    items = [
+        InvoiceSummary(
+            id=invoice.id,
+            status=invoice.status,
+            source=invoice.source,
+            original_filename=invoice.original_filename,
+            vendor=invoice.vendor,
+            vendor_name=invoice.vendor_name,
+            invoice_number=invoice.invoice_number,
+            invoice_date=invoice.invoice_date,
+            total=invoice.total,
+            currency=invoice.currency,
+            exception_count=count,
+            created_at=invoice.created_at,
+        )
+        for invoice, count in rows
+    ]
+    return InvoicePage(items=items, total=total)
+
+
+@router.get("/{invoice_id}")
+def get_invoice(invoice_id: int, session: DbSession, user: CurrentUser) -> InvoiceDetail:
+    return InvoiceDetail.model_validate(get_invoice_or_404(session, invoice_id))
+
+
+@router.get("/{invoice_id}/file", response_class=FileResponse)
+def get_invoice_file(
+    invoice_id: int, session: DbSession, storage: Storage, user: CurrentUser
+) -> FileResponse:
+    invoice = get_invoice_or_404(session, invoice_id)
+    path = storage.path_of(invoice.file_path)
+    if not path.is_file():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Invoice file is missing")
+    return FileResponse(
+        path,
+        media_type="application/pdf",
+        filename=invoice.original_filename,
+        content_disposition_type="inline",
+    )
+
+
+@router.get("/{invoice_id}/audit")
+def get_invoice_audit(
+    invoice_id: int, session: DbSession, user: CurrentUser
+) -> list[AuditEntryRead]:
+    get_invoice_or_404(session, invoice_id)
+    return [AuditEntryRead.model_validate(entry) for entry in invoice_events(session, invoice_id)]

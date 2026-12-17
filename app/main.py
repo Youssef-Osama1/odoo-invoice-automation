@@ -1,6 +1,6 @@
 from fastapi import FastAPI
 
-from app.api import auth
+from app.api import auth, invoices
 from app.api.routes import router
 from app.core.logging import setup_logging
 
@@ -10,6 +10,7 @@ def create_app() -> FastAPI:
     app = FastAPI(title="Odoo Invoice Automation")
     app.include_router(router, prefix="/api")
     app.include_router(auth.router, prefix="/api")
+    app.include_router(invoices.router, prefix="/api")
     return app
 
 
