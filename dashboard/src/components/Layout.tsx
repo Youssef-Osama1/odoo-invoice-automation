@@ -67,8 +67,10 @@ export function Layout() {
           aria-label="Main"
         >
           {links.map(({ to, path, status, label, icon: Icon, count, tone }) => {
-            const onPath = location.pathname.startsWith(path)
-            const active = onPath && (location.pathname !== '/invoices' || currentStatus === status)
+            const onList = location.pathname === path
+            const active = onList
+              ? currentStatus === status
+              : location.pathname.startsWith(path) && status === ''
             return (
               <Link
                 key={to}
