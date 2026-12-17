@@ -1,5 +1,6 @@
 import logging
 import time
+from collections.abc import Callable
 
 from sqlalchemy.orm import Session
 
@@ -10,6 +11,7 @@ from app.core.logging import setup_logging
 from app.models.enums import InvoiceSource
 from app.services.intake import IntakeError, receive_invoice
 from app.services.storage import FileStorage
+from app.worker.enqueue import enqueue_invoice
 
 logger = logging.getLogger(__name__)
 
@@ -69,15 +71,22 @@ def poll_once(
     return new_ids
 
 
-def run_cycle(gmail: GmailClient, storage: FileStorage, settings: Settings) -> list[int]:
+def run_cycle(
+    gmail: GmailClient,
+    storage: FileStorage,
+    settings: Settings,
+    enqueue: Callable[[int], bool] = enqueue_invoice,
+) -> list[int]:
     try:
         with SessionLocal() as session:
             new_ids = poll_once(gmail, session, storage, settings.max_invoice_bytes)
     except Exception:
         logger.exception("Poll failed, will retry next cycle")
         return []
+    for invoice_id in new_ids:
+        enqueue(invoice_id)
     if new_ids:
-        logger.info("Received %d new invoices: %s", len(new_ids), new_ids)
+        logger.info("Queued %d new invoices: %s", len(new_ids), new_ids)
     return new_ids
 
 

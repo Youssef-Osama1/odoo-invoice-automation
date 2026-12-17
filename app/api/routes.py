@@ -1,6 +1,6 @@
 from fastapi import APIRouter, HTTPException, Response, UploadFile, status
 
-from app.api.deps import AppSettings, DbSession, Storage
+from app.api.deps import AppSettings, DbSession, Enqueue, Storage
 from app.models.enums import InvoiceSource
 from app.schemas.invoice import InvoiceRead
 from app.services.intake import EmptyFile, FileTooLarge, NotAPdf, receive_invoice
@@ -31,6 +31,7 @@ def upload_invoice(
     session: DbSession,
     storage: Storage,
     settings: AppSettings,
+    enqueue: Enqueue,
 ) -> InvoiceRead:
     data = file.file.read(settings.max_invoice_bytes + 1)
     try:
@@ -45,6 +46,8 @@ def upload_invoice(
     except (EmptyFile, FileTooLarge, NotAPdf) as error:
         raise HTTPException(INTAKE_ERRORS[type(error)], str(error)) from error
     session.commit()
-    if not result.created:
+    if result.created:
+        enqueue(result.invoice.id)
+    else:
         response.status_code = status.HTTP_200_OK
     return InvoiceRead.model_validate(result.invoice)

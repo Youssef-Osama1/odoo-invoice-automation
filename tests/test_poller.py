@@ -9,6 +9,7 @@ from app.models import Invoice
 from app.models.enums import InvoiceSource, InvoiceStatus
 from app.services.intake import receive_invoice
 from app.services.storage import FileStorage, file_hash
+from app.worker import poller
 from app.worker.poller import poll_once, run_cycle
 from tests.fake_gmail import FakeGmailService, pdf_part, raw_message, text_part
 
@@ -256,7 +257,25 @@ class ListFailingGmail(GmailClient):
 
 
 def test_run_cycle_survives_a_failed_poll(service, storage, caplog):
+    queued = []
+
     with caplog.at_level(logging.ERROR, logger="app.worker.poller"):
-        assert run_cycle(ListFailingGmail(service), storage, get_settings()) == []
+        assert run_cycle(ListFailingGmail(service), storage, get_settings(), queued.append) == []
+
+    assert queued == []
 
     assert "Poll failed" in caplog.text
+
+
+def test_run_cycle_queues_every_new_invoice(db_session, gmail, service, storage, monkeypatch):
+    monkeypatch.setattr(poller, "SessionLocal", lambda: db_session)
+    service.attachments.update({"att-1": VOID_PDF, "att-2": KYMA_PDF})
+    service.put_in_inbox(
+        raw_message("m1", [pdf_part("VOID-1001.pdf", "att-1"), pdf_part("KYMA-3001.pdf", "att-2")])
+    )
+    queued = []
+
+    new_ids = run_cycle(gmail, storage, get_settings(), queued.append)
+
+    assert queued == new_ids
+    assert len(queued) == 2

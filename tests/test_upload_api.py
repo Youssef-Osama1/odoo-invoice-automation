@@ -4,7 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from app.api.deps import get_storage
+from app.api.deps import get_enqueue, get_storage
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.main import create_app
@@ -22,12 +22,20 @@ def storage(tmp_path) -> FileStorage:
 
 
 @pytest.fixture
-def client(db_session, storage) -> Iterator[TestClient]:
+def queued() -> list[int]:
+    return []
+
+
+@pytest.fixture
+def client(db_session, storage, queued) -> Iterator[TestClient]:
     app = create_app()
     settings = get_settings().model_copy(update={"max_invoice_bytes": MAX_BYTES})
     app.dependency_overrides[get_db] = lambda: db_session
     app.dependency_overrides[get_storage] = lambda: storage
     app.dependency_overrides[get_settings] = lambda: settings
+    app.dependency_overrides[get_enqueue] = lambda: (
+        lambda invoice_id: queued.append(invoice_id) or True
+    )
     with TestClient(app) as test_client:
         yield test_client
 
@@ -122,3 +130,34 @@ def test_path_in_filename_is_dropped(client):
     response = upload(client, filename="../../secret/KYMA-3001.pdf")
 
     assert response.json()["original_filename"] == "KYMA-3001.pdf"
+
+
+def test_new_upload_is_queued(client, queued):
+    response = upload(client)
+
+    assert queued == [response.json()["id"]]
+
+
+def test_same_file_again_is_not_queued_twice(client, queued):
+    upload(client)
+    upload(client)
+
+    assert len(queued) == 1
+
+
+def test_rejected_file_is_not_queued(client, queued):
+    upload(client, data=b"not a pdf")
+
+    assert queued == []
+
+
+def test_upload_succeeds_when_the_queue_is_down(db_session, storage):
+    app = create_app()
+    app.dependency_overrides[get_db] = lambda: db_session
+    app.dependency_overrides[get_storage] = lambda: storage
+    app.dependency_overrides[get_enqueue] = lambda: lambda invoice_id: False
+    with TestClient(app) as test_client:
+        response = upload(test_client)
+
+    assert response.status_code == 201
+    assert all_invoices(db_session)[0].status is InvoiceStatus.RECEIVED

@@ -15,3 +15,8 @@ def test_tasks_are_acked_after_they_finish():
 def test_only_json_is_accepted():
     assert celery_app.conf.task_serializer == "json"
     assert celery_app.conf.accept_content == ["json"]
+
+
+def test_publishing_fails_fast_when_redis_is_down():
+    assert celery_app.conf.broker_connection_timeout == 2
+    assert celery_app.conf.task_publish_retry_policy["max_retries"] == 1
