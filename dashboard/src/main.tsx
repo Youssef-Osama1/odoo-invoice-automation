@@ -7,6 +7,7 @@ import { Navigate, RouterProvider, createBrowserRouter } from 'react-router'
 
 import { Layout } from '@/components/Layout'
 import { AuthProvider, useAuth } from '@/lib/auth'
+import { Invoices } from '@/pages/Invoices'
 import { Login } from '@/pages/Login'
 
 const queryClient = new QueryClient({
@@ -28,7 +29,10 @@ const router = createBrowserRouter([
         <Layout />
       </RequireAuth>
     ),
-    children: [{ index: true, element: <Navigate to="/invoices" replace /> }],
+    children: [
+      { index: true, element: <Navigate to="/invoices" replace /> },
+      { path: 'invoices', element: <Invoices /> },
+    ],
   },
   { path: '*', element: <Navigate to="/invoices" replace /> },
 ])
