@@ -2,7 +2,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.models import Invoice, InvoiceLine
-from app.schemas.extraction import InvoiceExtraction
+from app.schemas.extraction import ExtractedLine, InvoiceExtraction
 
 HEADER_FIELDS = (
     "vendor_name",
@@ -29,6 +29,10 @@ def save_extraction(session: Session, invoice: Invoice, extraction: InvoiceExtra
     invoice.extracted_at = func.now()
     for field in HEADER_FIELDS:
         setattr(invoice, field, getattr(extraction, field))
+    replace_lines(session, invoice, extraction.lines)
+
+
+def replace_lines(session: Session, invoice: Invoice, lines: list[ExtractedLine]) -> None:
     invoice.lines.clear()
     session.flush()
     invoice.lines.extend(
@@ -39,6 +43,6 @@ def save_extraction(session: Session, invoice: Invoice, extraction: InvoiceExtra
             unit_price=line.unit_price,
             line_total=line.line_total,
         )
-        for position, line in enumerate(extraction.lines, start=1)
+        for position, line in enumerate(lines, start=1)
     )
     session.flush()

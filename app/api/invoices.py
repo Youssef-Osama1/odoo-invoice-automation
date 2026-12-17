@@ -6,6 +6,7 @@ from fastapi.responses import FileResponse
 from app.api.deps import AppSettings, CurrentUser, DbSession, Enqueue, Storage
 from app.models import Invoice
 from app.models.enums import InvoiceSource, InvoiceStatus
+from app.schemas.extraction import InvoiceCorrection
 from app.schemas.invoice import (
     AuditEntryRead,
     InvoiceDetail,
@@ -14,8 +15,10 @@ from app.schemas.invoice import (
     InvoiceSummary,
 )
 from app.services.audit import invoice_events
+from app.services.corrections import NotReviewable, correct_invoice
 from app.services.intake import EmptyFile, FileTooLarge, NotAPdf, receive_invoice
 from app.services.invoice_queries import list_invoices
+from app.services.validation.findings import Tolerances
 
 router = APIRouter(prefix="/invoices", tags=["invoices"])
 
@@ -26,8 +29,8 @@ INTAKE_ERRORS = {
 }
 
 
-def get_invoice_or_404(session: DbSession, invoice_id: int) -> Invoice:
-    invoice = session.get(Invoice, invoice_id)
+def get_invoice_or_404(session: DbSession, invoice_id: int, lock: bool = False) -> Invoice:
+    invoice = session.get(Invoice, invoice_id, with_for_update=lock)
     if invoice is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Invoice not found")
     return invoice
@@ -125,3 +128,20 @@ def get_invoice_audit(
 ) -> list[AuditEntryRead]:
     get_invoice_or_404(session, invoice_id)
     return [AuditEntryRead.model_validate(entry) for entry in invoice_events(session, invoice_id)]
+
+
+@router.patch("/{invoice_id}")
+def patch_invoice(
+    invoice_id: int,
+    correction: InvoiceCorrection,
+    session: DbSession,
+    settings: AppSettings,
+    user: CurrentUser,
+) -> InvoiceDetail:
+    invoice = get_invoice_or_404(session, invoice_id, lock=True)
+    try:
+        correct_invoice(session, invoice, correction, user, Tolerances.from_settings(settings))
+    except NotReviewable as error:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error
+    session.commit()
+    return InvoiceDetail.model_validate(invoice)

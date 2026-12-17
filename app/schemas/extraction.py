@@ -3,7 +3,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Annotated
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 MAX_LINES = 200
 MAX_AMOUNT = Decimal("9999999999")
@@ -92,3 +92,9 @@ class InvoiceExtraction(BaseModel):
     @classmethod
     def parse_amount(cls, value: object) -> object:
         return clean_amount(blank_to_none(value))
+
+
+class InvoiceCorrection(InvoiceExtraction):
+    model_config = ConfigDict(extra="forbid")
+
+    lines: list[ExtractedLine] | None = Field(default=None, max_length=MAX_LINES)
