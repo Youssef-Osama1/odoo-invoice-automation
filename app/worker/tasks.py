@@ -17,6 +17,8 @@ from app.schemas.extraction import InvoiceExtraction
 from app.services.extraction import save_extraction, save_markdown
 from app.services.invoice_queue import claim_invoice, fail_invoice, release_for_retry
 from app.services.storage import FileStorage, file_hash
+from app.services.validation.findings import Tolerances
+from app.services.validation.validate import record_extraction_failure, validate_invoice
 from app.worker.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
@@ -31,6 +33,7 @@ class Pipeline:
     extract: Callable[[str], InvoiceExtraction]
     max_attempts: int
     retry: Callable[[int, int], None]
+    tolerances: Tolerances
 
 
 def stored_file_problem(storage: FileStorage, invoice: Invoice) -> str | None:
@@ -48,11 +51,23 @@ def read_and_extract(session: Session, pipeline: Pipeline, invoice: Invoice) -> 
         save_markdown(session, invoice, markdown)
         session.commit()
         logger.info("Invoice %s read, %d characters", invoice.id, len(markdown))
-    extraction = pipeline.extract(invoice.markdown)
-    save_extraction(session, invoice, extraction)
+    if invoice.extraction is None:
+        extraction = pipeline.extract(invoice.markdown)
+        save_extraction(session, invoice, extraction)
+        logger.info("Invoice %s extracted with %d lines", invoice.id, len(extraction.lines))
     invoice.status = InvoiceStatus.VALIDATING
     session.commit()
-    logger.info("Invoice %s extracted with %d lines", invoice.id, len(extraction.lines))
+
+
+def validate(session: Session, pipeline: Pipeline, invoice: Invoice) -> None:
+    findings = validate_invoice(session, invoice, pipeline.tolerances)
+    session.commit()
+    logger.info(
+        "Invoice %s validated: %s, exceptions %s",
+        invoice.id,
+        invoice.status.value,
+        [finding.type.value for finding in findings],
+    )
 
 
 def handle_failure(
@@ -86,11 +101,13 @@ def handle_invoice(session: Session, pipeline: Pipeline, invoice_id: int) -> Inv
         return None
     try:
         read_and_extract(session, pipeline, invoice)
+        validate(session, pipeline, invoice)
     except UnreadableInvoice as error:
         session.rollback()
-        fail_invoice(session, invoice_id, str(error))
-        logger.error("Invoice %s could not be read: %s", invoice_id, error)
-        return None
+        record_extraction_failure(session, invoice, str(error))
+        session.commit()
+        logger.warning("Invoice %s could not be read: %s", invoice_id, error)
+        return invoice
     except Exception as error:
         handle_failure(session, pipeline, invoice, error)
         return None
@@ -108,6 +125,7 @@ def get_pipeline() -> Pipeline:
         extract=lambda markdown: extract_invoice(agent, markdown),
         max_attempts=settings.max_attempts,
         retry=lambda invoice_id, delay: process_invoice.apply_async((invoice_id,), countdown=delay),
+        tolerances=Tolerances.from_settings(settings),
     )
 
 
