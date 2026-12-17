@@ -22,3 +22,14 @@ class InvoiceStatus(StrEnum):
     POSTING = "posting"
     POSTED = "posted"
     FAILED = "failed"
+
+
+class ExceptionType(StrEnum):
+    UNKNOWN_VENDOR = "unknown_vendor"
+    TOTAL_MISMATCH = "total_mismatch"
+    DUPLICATE = "duplicate"
+    MISSING_PO = "missing_po"
+    PRICE_VARIANCE = "price_variance"
+    QUANTITY_VARIANCE = "quantity_variance"
+    MISSING_FIELDS = "missing_fields"
+    EXTRACTION_FAILED = "extraction_failed"

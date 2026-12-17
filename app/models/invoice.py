@@ -17,7 +17,9 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base
-from app.models.enums import InvoiceSource, InvoiceStatus
+from app.models.enums import ExceptionType, InvoiceSource, InvoiceStatus
+from app.models.purchase_order import PoLine, PurchaseOrder
+from app.models.vendor import Vendor
 
 
 def stored_as_value(enum_class: type) -> Enum:
@@ -57,6 +59,13 @@ class Invoice(Base):
     tax_amount: Mapped[Decimal | None] = mapped_column(Numeric(14, 4))
     total: Mapped[Decimal | None] = mapped_column(Numeric(14, 4))
     iban: Mapped[str | None] = mapped_column(String(34))
+    vendor_id: Mapped[int | None] = mapped_column(
+        ForeignKey("vendors.id", ondelete="SET NULL"), index=True
+    )
+    purchase_order_id: Mapped[int | None] = mapped_column(
+        ForeignKey("purchase_orders.id", ondelete="SET NULL"), index=True
+    )
+    validated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
@@ -65,6 +74,11 @@ class Invoice(Base):
     lines: Mapped[list["InvoiceLine"]] = relationship(
         back_populates="invoice", cascade="all, delete-orphan", order_by="InvoiceLine.position"
     )
+    exceptions: Mapped[list["InvoiceException"]] = relationship(
+        back_populates="invoice", cascade="all, delete-orphan", order_by="InvoiceException.id"
+    )
+    vendor: Mapped[Vendor | None] = relationship()
+    purchase_order: Mapped[PurchaseOrder | None] = relationship()
 
 
 class InvoiceLine(Base):
@@ -80,5 +94,24 @@ class InvoiceLine(Base):
     quantity: Mapped[Decimal | None] = mapped_column(Numeric(14, 4))
     unit_price: Mapped[Decimal | None] = mapped_column(Numeric(14, 4))
     line_total: Mapped[Decimal | None] = mapped_column(Numeric(14, 4))
+    po_line_id: Mapped[int | None] = mapped_column(
+        ForeignKey("po_lines.id", ondelete="SET NULL"), index=True
+    )
 
     invoice: Mapped[Invoice] = relationship(back_populates="lines")
+    po_line: Mapped[PoLine | None] = relationship()
+
+
+class InvoiceException(Base):
+    __tablename__ = "invoice_exceptions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    invoice_id: Mapped[int] = mapped_column(
+        ForeignKey("invoices.id", ondelete="CASCADE"), index=True
+    )
+    type: Mapped[ExceptionType] = mapped_column(stored_as_value(ExceptionType), index=True)
+    details: Mapped[str] = mapped_column(Text)
+    line_position: Mapped[int | None]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    invoice: Mapped[Invoice] = relationship(back_populates="exceptions")
