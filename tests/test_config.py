@@ -1,0 +1,80 @@
+import pytest
+from pydantic import ValidationError
+
+from app.core.config import Settings, get_settings
+
+REQUIRED_ENV = {
+    "DATABASE_URL": "postgresql+psycopg://user:pass@127.0.0.1:5434/app",
+    "TEST_DATABASE_URL": "postgresql+psycopg://user:pass@127.0.0.1:5434/app_test",
+}
+
+
+@pytest.fixture(autouse=True)
+def clean_env(monkeypatch):
+    monkeypatch.delenv("LOG_LEVEL", raising=False)
+    for key, value in REQUIRED_ENV.items():
+        monkeypatch.setenv(key, value)
+
+
+def test_log_level_defaults_to_info():
+    assert Settings(_env_file=None).log_level == "INFO"
+
+
+def test_env_var_overrides_default(monkeypatch):
+    monkeypatch.setenv("LOG_LEVEL", "DEBUG")
+
+    assert Settings(_env_file=None).log_level == "DEBUG"
+
+
+def test_reads_values_from_env_file(tmp_path, monkeypatch):
+    monkeypatch.delenv("DATABASE_URL")
+    env_file = tmp_path / ".env"
+    env_file.write_text("LOG_LEVEL=WARNING\nDATABASE_URL=postgresql+psycopg://a:b@127.0.0.1/x\n")
+
+    settings = Settings(_env_file=env_file)
+
+    assert settings.log_level == "WARNING"
+    assert settings.database_url == "postgresql+psycopg://a:b@127.0.0.1/x"
+
+
+def test_env_var_wins_over_env_file(tmp_path, monkeypatch):
+    env_file = tmp_path / ".env"
+    env_file.write_text("LOG_LEVEL=WARNING\n")
+    monkeypatch.setenv("LOG_LEVEL", "ERROR")
+
+    assert Settings(_env_file=env_file).log_level == "ERROR"
+
+
+def test_unknown_keys_in_env_file_are_ignored(tmp_path):
+    env_file = tmp_path / ".env"
+    env_file.write_text("LOG_LEVEL=INFO\nSOMETHING_ELSE=1\n")
+
+    assert Settings(_env_file=env_file).log_level == "INFO"
+
+
+def test_reads_database_urls():
+    settings = Settings(_env_file=None)
+
+    assert settings.database_url == REQUIRED_ENV["DATABASE_URL"]
+    assert settings.test_database_url == REQUIRED_ENV["TEST_DATABASE_URL"]
+
+
+def test_missing_database_url_fails_fast(monkeypatch):
+    monkeypatch.delenv("DATABASE_URL")
+
+    with pytest.raises(ValidationError, match="database_url"):
+        Settings(_env_file=None)
+
+
+def test_test_database_url_is_optional(monkeypatch):
+    monkeypatch.delenv("TEST_DATABASE_URL")
+
+    assert Settings(_env_file=None).test_database_url is None
+
+
+def test_get_settings_returns_the_same_instance():
+    get_settings.cache_clear()
+
+    assert get_settings() is get_settings()
+
+    get_settings.cache_clear()
