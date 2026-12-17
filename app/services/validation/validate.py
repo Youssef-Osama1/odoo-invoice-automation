@@ -2,7 +2,8 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.models import Invoice, InvoiceException
-from app.models.enums import ExceptionType, InvoiceStatus
+from app.models.enums import AuditEvent, ExceptionType, InvoiceStatus
+from app.services.audit import record_event
 from app.services.validation.amounts import check_amounts
 from app.services.validation.duplicates import check_duplicates
 from app.services.validation.findings import Finding, Tolerances
@@ -35,8 +36,18 @@ def validate_invoice(session: Session, invoice: Invoice, tolerances: Tolerances)
     findings += check_duplicates(session, invoice)
     findings += check_purchase_order(session, invoice, tolerances)
     record(session, invoice, findings)
+    record_event(
+        session,
+        invoice.id,
+        AuditEvent.VALIDATED,
+        status=invoice.status.value,
+        exceptions=[
+            {"type": finding.type.value, "details": finding.details} for finding in findings
+        ],
+    )
     return findings
 
 
 def record_extraction_failure(session: Session, invoice: Invoice, reason: str) -> None:
     record(session, invoice, [Finding(ExceptionType.EXTRACTION_FAILED, reason)])
+    record_event(session, invoice.id, AuditEvent.EXTRACTION_FAILED, reason=reason)

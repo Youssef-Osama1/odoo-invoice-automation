@@ -6,8 +6,9 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app.models import Invoice
-from app.models.enums import InvoiceSource, InvoiceStatus
+from app.models import Invoice, User
+from app.models.enums import AuditEvent, InvoiceSource, InvoiceStatus
+from app.services.audit import record_event
 from app.services.storage import FileStorage
 
 logger = logging.getLogger(__name__)
@@ -62,6 +63,7 @@ def receive_invoice(
     max_bytes: int,
     sender_email: str | None = None,
     gmail_message_id: str | None = None,
+    user: User | None = None,
 ) -> IntakeResult:
     check_pdf(data, max_bytes)
     stored = storage.save(data)
@@ -86,5 +88,14 @@ def receive_invoice(
         ).one()
         logger.info("Invoice file already received as invoice %s", existing.id)
         return IntakeResult(invoice=existing, created=False)
+    record_event(
+        session,
+        invoice_id,
+        AuditEvent.RECEIVED,
+        user,
+        source=source.value,
+        filename=clean_filename(filename),
+        sender_email=sender_email,
+    )
     logger.info("Received invoice %s from %s", invoice_id, source.value)
     return IntakeResult(invoice=session.get(Invoice, invoice_id), created=True)

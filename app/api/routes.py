@@ -43,6 +43,7 @@ def upload_invoice(
             file.filename,
             InvoiceSource.UPLOAD,
             settings.max_invoice_bytes,
+            user=user,
         )
     except (EmptyFile, FileTooLarge, NotAPdf) as error:
         raise HTTPException(INTAKE_ERRORS[type(error)], str(error)) from error

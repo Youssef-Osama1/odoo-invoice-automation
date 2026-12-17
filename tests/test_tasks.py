@@ -6,8 +6,9 @@ import pytest
 
 from app.ai.reader import UnreadableInvoice
 from app.models import Invoice
-from app.models.enums import ExceptionType, InvoiceSource, InvoiceStatus
+from app.models.enums import AuditEvent, ExceptionType, InvoiceSource, InvoiceStatus
 from app.schemas.extraction import ExtractedLine, InvoiceExtraction
+from app.services.audit import invoice_events
 from app.services.intake import receive_invoice
 from app.services.storage import FileStorage
 from app.worker import tasks
@@ -135,6 +136,11 @@ def test_clean_invoice_is_read_extracted_and_sent_to_approval(
     assert saved.vendor_id == duke.vendor_id
     assert saved.purchase_order_id == duke.id
     assert saved.exceptions == []
+    assert [entry.event for entry in invoice_events(db_session, invoice.id)] == [
+        AuditEvent.RECEIVED,
+        AuditEvent.EXTRACTED,
+        AuditEvent.VALIDATED,
+    ]
     assert saved.attempts == 1
     assert saved.error is None
     assert saved.markdown == MARKDOWN

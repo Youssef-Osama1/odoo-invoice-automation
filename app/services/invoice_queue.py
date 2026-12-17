@@ -4,7 +4,8 @@ from sqlalchemy import func, update
 from sqlalchemy.orm import Session
 
 from app.models import Invoice
-from app.models.enums import InvoiceStatus
+from app.models.enums import AuditEvent, InvoiceStatus
+from app.services.audit import record_event
 
 WORKING_STATUSES = (InvoiceStatus.EXTRACTING, InvoiceStatus.VALIDATING)
 
@@ -26,8 +27,10 @@ def fail_invoice(session: Session, invoice_id: int, error: str) -> None:
         update(Invoice)
         .where(Invoice.id == invoice_id, Invoice.status.in_(WORKING_STATUSES))
         .values(status=InvoiceStatus.FAILED, error=error)
+        .returning(Invoice.id)
     )
-    session.execute(statement)
+    if session.scalar(statement) is not None:
+        record_event(session, invoice_id, AuditEvent.FAILED, error=error)
     session.commit()
 
 
@@ -45,6 +48,10 @@ def fail_exhausted_invoices(
         .returning(Invoice.id)
     )
     invoice_ids = list(session.scalars(statement))
+    for invoice_id in invoice_ids:
+        record_event(
+            session, invoice_id, AuditEvent.FAILED, error=f"Gave up after {max_attempts} attempts"
+        )
     session.commit()
     return invoice_ids
 

@@ -38,3 +38,15 @@ class ExceptionType(StrEnum):
 class UserRole(StrEnum):
     CLERK = "clerk"
     MANAGER = "manager"
+
+
+class AuditEvent(StrEnum):
+    RECEIVED = "received"
+    EXTRACTED = "extracted"
+    EXTRACTION_FAILED = "extraction_failed"
+    VALIDATED = "validated"
+    FAILED = "failed"
+    CORRECTED = "corrected"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    POSTED = "posted"

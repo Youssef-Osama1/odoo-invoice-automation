@@ -10,6 +10,7 @@ from app.core.database import get_db
 from app.main import create_app
 from app.models import Invoice
 from app.models.enums import InvoiceSource, InvoiceStatus, UserRole
+from app.services.audit import invoice_events
 from app.services.storage import FileStorage, file_hash
 from app.services.users import create_user
 
@@ -37,8 +38,8 @@ def client(db_session, storage, queued) -> Iterator[TestClient]:
     app.dependency_overrides[get_enqueue] = lambda: (
         lambda invoice_id: queued.append(invoice_id) or True
     )
-    clerk = create_user(db_session, "clerk@genzs.example", "Mona", "password1", UserRole.CLERK)
-    app.dependency_overrides[get_current_user] = lambda: clerk
+    user = create_user(db_session, "clerk@genzs.example", "Mona", "password1", UserRole.CLERK)
+    app.dependency_overrides[get_current_user] = lambda: user
     with TestClient(app) as test_client:
         yield test_client
 
@@ -175,3 +176,10 @@ def test_upload_needs_a_login(client, db_session):
     assert response.status_code == 401
     assert response.headers["www-authenticate"] == "Bearer"
     assert all_invoices(db_session) == []
+
+
+def test_upload_is_recorded_with_the_user(client, db_session):
+    invoice_id = upload(client).json()["id"]
+
+    [entry] = invoice_events(db_session, invoice_id)
+    assert entry.user.email == "clerk@genzs.example"

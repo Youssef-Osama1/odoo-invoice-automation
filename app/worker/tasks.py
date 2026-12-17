@@ -12,8 +12,9 @@ from app.ai.reader import UnreadableInvoice, build_converter, pdf_to_markdown
 from app.core.config import get_settings
 from app.core.database import SessionLocal
 from app.models import Invoice
-from app.models.enums import InvoiceStatus
+from app.models.enums import AuditEvent, InvoiceStatus
 from app.schemas.extraction import InvoiceExtraction
+from app.services.audit import record_event
 from app.services.extraction import save_extraction, save_markdown
 from app.services.invoice_queue import claim_invoice, fail_invoice, release_for_retry
 from app.services.storage import FileStorage, file_hash
@@ -54,6 +55,7 @@ def read_and_extract(session: Session, pipeline: Pipeline, invoice: Invoice) -> 
     if invoice.extraction is None:
         extraction = pipeline.extract(invoice.markdown)
         save_extraction(session, invoice, extraction)
+        record_event(session, invoice.id, AuditEvent.EXTRACTED, lines=len(extraction.lines))
         logger.info("Invoice %s extracted with %d lines", invoice.id, len(extraction.lines))
     invoice.status = InvoiceStatus.VALIDATING
     session.commit()
