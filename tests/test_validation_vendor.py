@@ -79,3 +79,11 @@ def test_check_vendor_reports_unknown_vendor(db_session, void):
         Finding(ExceptionType.UNKNOWN_VENDOR, "No vendor with tax ID - or name Nobody")
     ]
     assert invoice.vendor is None
+
+
+def test_check_vendor_without_name_or_tax_id(db_session, void):
+    invoice = add_invoice(db_session, vendor_name=None, vendor_tax_id=None)
+
+    assert check_vendor(db_session, invoice) == [
+        Finding(ExceptionType.UNKNOWN_VENDOR, "No vendor name or tax ID on the invoice")
+    ]

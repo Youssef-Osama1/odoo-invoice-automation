@@ -47,6 +47,8 @@ def check_vendor(session: Session, invoice: Invoice) -> list[Finding]:
     invoice.vendor = find_vendor(session, invoice.vendor_tax_id, invoice.vendor_name)
     if invoice.vendor is not None:
         return []
+    if not invoice.vendor_tax_id and not invoice.vendor_name:
+        return [Finding(ExceptionType.UNKNOWN_VENDOR, "No vendor name or tax ID on the invoice")]
     return [
         Finding(
             ExceptionType.UNKNOWN_VENDOR,
