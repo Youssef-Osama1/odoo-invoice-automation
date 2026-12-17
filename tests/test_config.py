@@ -1,3 +1,4 @@
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -184,3 +185,10 @@ def test_groq_settings(monkeypatch):
 
     assert settings.groq_api_key is None
     assert settings.extraction_model == "openai/gpt-oss-120b"
+
+
+def test_validation_tolerances_have_defaults():
+    settings = Settings(_env_file=None)
+
+    assert settings.price_tolerance_percent == Decimal("2")
+    assert settings.amount_tolerance == Decimal("0.05")

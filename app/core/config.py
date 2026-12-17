@@ -1,3 +1,4 @@
+from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 
@@ -27,6 +28,8 @@ class Settings(BaseSettings):
     max_invoice_pages: int = 20
     groq_api_key: SecretStr | None = None
     extraction_model: str = "openai/gpt-oss-120b"
+    price_tolerance_percent: Decimal = Decimal("2")
+    amount_tolerance: Decimal = Decimal("0.05")
 
 
 @lru_cache
