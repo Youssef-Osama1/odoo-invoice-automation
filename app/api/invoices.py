@@ -37,7 +37,7 @@ from app.services.audit import invoice_events
 from app.services.corrections import NotReviewable, correct_invoice
 from app.services.gl_accounts import UnknownGlAccount, set_gl_account
 from app.services.intake import EmptyFile, FileTooLarge, NotAPdf, receive_invoice
-from app.services.invoice_queries import list_invoices
+from app.services.invoice_queries import count_by_status, list_invoices
 from app.services.posting import NotRetryable, retry_posting
 from app.services.validation.findings import Tolerances
 
@@ -128,6 +128,11 @@ def get_invoices(
         for invoice, count in rows
     ]
     return InvoicePage(items=items, total=total)
+
+
+@router.get("/stats")
+def get_stats(session: DbSession, user: CurrentUser) -> dict[InvoiceStatus, int]:
+    return count_by_status(session)
 
 
 @router.get("/{invoice_id}")

@@ -26,3 +26,11 @@ def list_invoices(
     rows = [(invoice, count) for invoice, count in session.execute(statement)]
     total = session.scalar(select(func.count(Invoice.id)).where(*filters))
     return rows, total
+
+
+def count_by_status(session: Session) -> dict[InvoiceStatus, int]:
+    counts = dict.fromkeys(InvoiceStatus, 0)
+    statement = select(Invoice.status, func.count(Invoice.id)).group_by(Invoice.status)
+    for status, count in session.execute(statement):
+        counts[status] = count
+    return counts
