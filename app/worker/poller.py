@@ -1,6 +1,7 @@
 import logging
 import time
 from collections.abc import Callable
+from datetime import timedelta
 
 from sqlalchemy.orm import Session
 
@@ -10,6 +11,7 @@ from app.core.database import SessionLocal
 from app.core.logging import setup_logging
 from app.models.enums import InvoiceSource
 from app.services.intake import IntakeError, receive_invoice
+from app.services.invoice_queue import fail_exhausted_invoices, release_stuck_invoices
 from app.services.storage import FileStorage
 from app.worker.enqueue import enqueue_invoice
 
@@ -71,23 +73,46 @@ def poll_once(
     return new_ids
 
 
+def sweep(session: Session, settings: Settings) -> list[int]:
+    stuck_after = timedelta(minutes=settings.stuck_after_minutes)
+    failed_ids = fail_exhausted_invoices(session, stuck_after, settings.max_attempts)
+    if failed_ids:
+        logger.error(
+            "Gave up on %d invoices after %d attempts: %s",
+            len(failed_ids),
+            settings.max_attempts,
+            failed_ids,
+        )
+    stuck_ids = release_stuck_invoices(session, stuck_after)
+    if stuck_ids:
+        logger.warning("Requeued %d stuck invoices: %s", len(stuck_ids), stuck_ids)
+    return stuck_ids
+
+
 def run_cycle(
     gmail: GmailClient,
     storage: FileStorage,
     settings: Settings,
     enqueue: Callable[[int], bool] = enqueue_invoice,
 ) -> list[int]:
-    try:
-        with SessionLocal() as session:
+    stuck_ids: list[int] = []
+    new_ids: list[int] = []
+    with SessionLocal() as session:
+        try:
+            stuck_ids = sweep(session, settings)
+        except Exception:
+            session.rollback()
+            logger.exception("Sweep failed, will retry next cycle")
+        try:
             new_ids = poll_once(gmail, session, storage, settings.max_invoice_bytes)
-    except Exception:
-        logger.exception("Poll failed, will retry next cycle")
-        return []
-    for invoice_id in new_ids:
+        except Exception:
+            session.rollback()
+            logger.exception("Poll failed, will retry next cycle")
+    for invoice_id in stuck_ids + new_ids:
         enqueue(invoice_id)
     if new_ids:
         logger.info("Queued %d new invoices: %s", len(new_ids), new_ids)
-    return new_ids
+    return stuck_ids + new_ids
 
 
 def main() -> None:

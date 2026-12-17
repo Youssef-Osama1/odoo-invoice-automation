@@ -1,7 +1,7 @@
 import logging
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from app.clients.gmail import GmailClient
 from app.core.config import get_settings
@@ -256,7 +256,8 @@ class ListFailingGmail(GmailClient):
         raise RuntimeError("Gmail is down")
 
 
-def test_run_cycle_survives_a_failed_poll(service, storage, caplog):
+def test_run_cycle_survives_a_failed_poll(db_session, service, storage, caplog, monkeypatch):
+    monkeypatch.setattr(poller, "SessionLocal", lambda: db_session)
     queued = []
 
     with caplog.at_level(logging.ERROR, logger="app.worker.poller"):
@@ -279,3 +280,72 @@ def test_run_cycle_queues_every_new_invoice(db_session, gmail, service, storage,
 
     assert queued == new_ids
     assert len(queued) == 2
+
+
+def age(session, invoice_id: int, minutes: int) -> None:
+    session.execute(
+        text("UPDATE invoices SET updated_at = now() - make_interval(mins => :m) WHERE id = :id"),
+        {"m": minutes, "id": invoice_id},
+    )
+
+
+def add_upload(session, storage, data=VOID_PDF, status=InvoiceStatus.RECEIVED, attempts=0) -> int:
+    invoice = receive_invoice(
+        session, storage, data, "upload.pdf", InvoiceSource.UPLOAD, MAX_BYTES
+    ).invoice
+    invoice.status = status
+    invoice.attempts = attempts
+    session.flush()
+    return invoice.id
+
+
+def test_run_cycle_requeues_stuck_invoices(db_session, gmail, storage, monkeypatch):
+    monkeypatch.setattr(poller, "SessionLocal", lambda: db_session)
+    stuck = add_upload(db_session, storage, status=InvoiceStatus.EXTRACTING, attempts=1)
+    age(db_session, stuck, 30)
+    queued = []
+
+    assert run_cycle(gmail, storage, get_settings(), queued.append) == [stuck]
+    assert queued == [stuck]
+    db_session.expire_all()
+    assert db_session.get(Invoice, stuck).status is InvoiceStatus.RECEIVED
+
+
+def test_run_cycle_fails_exhausted_invoices_without_queueing(
+    db_session, gmail, storage, monkeypatch, caplog
+):
+    monkeypatch.setattr(poller, "SessionLocal", lambda: db_session)
+    settings = get_settings()
+    exhausted = add_upload(
+        db_session, storage, status=InvoiceStatus.EXTRACTING, attempts=settings.max_attempts
+    )
+    age(db_session, exhausted, 30)
+    queued = []
+
+    with caplog.at_level(logging.ERROR, logger="app.worker.poller"):
+        run_cycle(gmail, storage, settings, queued.append)
+
+    assert queued == []
+    db_session.expire_all()
+    assert db_session.get(Invoice, exhausted).status is InvoiceStatus.FAILED
+    assert "Gave up on 1 invoices" in caplog.text
+
+
+def test_sweeper_still_runs_when_gmail_is_down(db_session, service, storage, monkeypatch):
+    monkeypatch.setattr(poller, "SessionLocal", lambda: db_session)
+    stuck = add_upload(db_session, storage)
+    age(db_session, stuck, 30)
+    queued = []
+
+    run_cycle(ListFailingGmail(service), storage, get_settings(), queued.append)
+
+    assert queued == [stuck]
+
+
+def test_recent_invoices_are_not_swept(db_session, gmail, storage, monkeypatch):
+    monkeypatch.setattr(poller, "SessionLocal", lambda: db_session)
+    add_upload(db_session, storage, status=InvoiceStatus.EXTRACTING, attempts=1)
+    queued = []
+
+    assert run_cycle(gmail, storage, get_settings(), queued.append) == []
+    assert queued == []
