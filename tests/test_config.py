@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
@@ -16,6 +18,7 @@ REQUIRED_ENV = {
 def clean_env(monkeypatch):
     monkeypatch.delenv("LOG_LEVEL", raising=False)
     monkeypatch.delenv("ODOO_ADMIN_API_KEY", raising=False)
+    monkeypatch.delenv("STORAGE_DIR", raising=False)
     for key, value in REQUIRED_ENV.items():
         monkeypatch.setenv(key, value)
 
@@ -116,3 +119,13 @@ def test_odoo_admin_api_key_is_hidden_when_printed(monkeypatch):
     printed = f"{settings!r} {settings} {settings.odoo_admin_api_key}"
 
     assert "admin-key" not in printed
+
+
+def test_storage_dir_has_a_default():
+    assert Settings(_env_file=None).storage_dir == Path("storage/invoices")
+
+
+def test_storage_dir_can_be_set(monkeypatch):
+    monkeypatch.setenv("STORAGE_DIR", "/data/invoices")
+
+    assert Settings(_env_file=None).storage_dir == Path("/data/invoices")

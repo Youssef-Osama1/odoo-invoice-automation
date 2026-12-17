@@ -1,4 +1,5 @@
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -14,6 +15,7 @@ class Settings(BaseSettings):
     odoo_db: str
     odoo_api_key: SecretStr
     odoo_admin_api_key: SecretStr | None = None
+    storage_dir: Path = Path("storage/invoices")
 
 
 @lru_cache
