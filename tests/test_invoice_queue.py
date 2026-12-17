@@ -1,0 +1,215 @@
+from datetime import timedelta
+
+import pytest
+from sqlalchemy import text
+
+from app.models import Invoice
+from app.models.enums import InvoiceSource, InvoiceStatus
+from app.services.invoice_queue import (
+    claim_invoice,
+    fail_exhausted_invoices,
+    fail_invoice,
+    release_stuck_invoices,
+)
+
+STUCK_AFTER = timedelta(minutes=10)
+MAX_ATTEMPTS = 3
+
+
+def add_invoice(session, status=InvoiceStatus.RECEIVED, attempts=0, minutes_ago=0) -> int:
+    count = session.query(Invoice).count()
+    invoice = Invoice(
+        source=InvoiceSource.UPLOAD,
+        status=status,
+        attempts=attempts,
+        file_hash=f"{count:064d}",
+        file_path=f"{count:064d}.pdf",
+        original_filename="invoice.pdf",
+    )
+    session.add(invoice)
+    session.flush()
+    if minutes_ago:
+        session.execute(
+            text(
+                "UPDATE invoices SET updated_at = now() - make_interval(mins => :m) WHERE id = :id"
+            ),
+            {"m": minutes_ago, "id": invoice.id},
+        )
+    return invoice.id
+
+
+def reload(session, invoice_id) -> Invoice:
+    session.expire_all()
+    return session.get(Invoice, invoice_id)
+
+
+def test_claim_moves_received_to_extracting(db_session):
+    invoice_id = add_invoice(db_session)
+
+    claimed = claim_invoice(db_session, invoice_id)
+
+    assert claimed.id == invoice_id
+    invoice = reload(db_session, invoice_id)
+    assert invoice.status is InvoiceStatus.EXTRACTING
+    assert invoice.attempts == 1
+
+
+def test_claim_clears_the_last_error(db_session):
+    invoice_id = add_invoice(db_session)
+    db_session.get(Invoice, invoice_id).error = "Worker crashed"
+    db_session.flush()
+
+    claim_invoice(db_session, invoice_id)
+
+    assert reload(db_session, invoice_id).error is None
+
+
+def test_an_invoice_can_be_claimed_only_once(db_session):
+    invoice_id = add_invoice(db_session)
+
+    assert claim_invoice(db_session, invoice_id) is not None
+    assert claim_invoice(db_session, invoice_id) is None
+    assert reload(db_session, invoice_id).attempts == 1
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        InvoiceStatus.EXTRACTING,
+        InvoiceStatus.NEEDS_REVIEW,
+        InvoiceStatus.POSTED,
+        InvoiceStatus.FAILED,
+    ],
+)
+def test_only_received_invoices_can_be_claimed(db_session, status):
+    invoice_id = add_invoice(db_session, status=status)
+
+    assert claim_invoice(db_session, invoice_id) is None
+    assert reload(db_session, invoice_id).status is status
+
+
+def test_claim_of_a_missing_invoice_returns_none(db_session):
+    assert claim_invoice(db_session, 999_999) is None
+
+
+def test_claim_commits(db_session):
+    invoice_id = add_invoice(db_session)
+    db_session.commit()
+
+    claim_invoice(db_session, invoice_id)
+    db_session.rollback()
+
+    assert reload(db_session, invoice_id).status is InvoiceStatus.EXTRACTING
+
+
+def test_fail_invoice_records_the_error(db_session):
+    invoice_id = add_invoice(db_session, status=InvoiceStatus.EXTRACTING)
+
+    fail_invoice(db_session, invoice_id, "File is missing")
+
+    invoice = reload(db_session, invoice_id)
+    assert invoice.status is InvoiceStatus.FAILED
+    assert invoice.error == "File is missing"
+
+
+def test_fail_invoice_does_not_touch_finished_invoices(db_session):
+    invoice_id = add_invoice(db_session, status=InvoiceStatus.POSTED)
+
+    fail_invoice(db_session, invoice_id, "late failure")
+
+    assert reload(db_session, invoice_id).status is InvoiceStatus.POSTED
+
+
+def test_stuck_invoice_is_released(db_session):
+    invoice_id = add_invoice(
+        db_session, status=InvoiceStatus.EXTRACTING, attempts=1, minutes_ago=15
+    )
+
+    assert release_stuck_invoices(db_session, STUCK_AFTER) == [invoice_id]
+    invoice = reload(db_session, invoice_id)
+    assert invoice.status is InvoiceStatus.RECEIVED
+    assert invoice.attempts == 1
+
+
+def test_stuck_validating_invoice_is_released(db_session):
+    invoice_id = add_invoice(
+        db_session, status=InvoiceStatus.VALIDATING, attempts=1, minutes_ago=15
+    )
+
+    assert release_stuck_invoices(db_session, STUCK_AFTER) == [invoice_id]
+
+
+def test_received_invoice_that_was_never_queued_is_released(db_session):
+    invoice_id = add_invoice(db_session, minutes_ago=15)
+
+    assert release_stuck_invoices(db_session, STUCK_AFTER) == [invoice_id]
+
+
+def test_released_invoice_is_not_released_again_right_away(db_session):
+    add_invoice(db_session, minutes_ago=15)
+    release_stuck_invoices(db_session, STUCK_AFTER)
+
+    assert release_stuck_invoices(db_session, STUCK_AFTER) == []
+
+
+def test_recent_invoices_are_left_alone(db_session):
+    add_invoice(db_session, status=InvoiceStatus.EXTRACTING, minutes_ago=5)
+    add_invoice(db_session, minutes_ago=5)
+
+    assert release_stuck_invoices(db_session, STUCK_AFTER) == []
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        InvoiceStatus.NEEDS_REVIEW,
+        InvoiceStatus.PENDING_APPROVAL,
+        InvoiceStatus.POSTED,
+        InvoiceStatus.FAILED,
+    ],
+)
+def test_waiting_and_finished_invoices_are_never_released(db_session, status):
+    add_invoice(db_session, status=status, minutes_ago=60)
+
+    assert release_stuck_invoices(db_session, STUCK_AFTER) == []
+
+
+def test_exhausted_invoice_is_failed(db_session):
+    invoice_id = add_invoice(
+        db_session, status=InvoiceStatus.EXTRACTING, attempts=MAX_ATTEMPTS, minutes_ago=15
+    )
+
+    assert fail_exhausted_invoices(db_session, STUCK_AFTER, MAX_ATTEMPTS) == [invoice_id]
+    invoice = reload(db_session, invoice_id)
+    assert invoice.status is InvoiceStatus.FAILED
+    assert invoice.error == "Gave up after 3 attempts"
+
+
+def test_invoice_with_attempts_left_is_not_failed(db_session):
+    add_invoice(
+        db_session, status=InvoiceStatus.EXTRACTING, attempts=MAX_ATTEMPTS - 1, minutes_ago=15
+    )
+
+    assert fail_exhausted_invoices(db_session, STUCK_AFTER, MAX_ATTEMPTS) == []
+
+
+def test_exhausted_but_still_running_invoice_is_not_failed(db_session):
+    add_invoice(db_session, status=InvoiceStatus.EXTRACTING, attempts=MAX_ATTEMPTS, minutes_ago=5)
+
+    assert fail_exhausted_invoices(db_session, STUCK_AFTER, MAX_ATTEMPTS) == []
+
+
+def test_received_invoice_is_never_failed_by_the_sweeper(db_session):
+    add_invoice(db_session, attempts=MAX_ATTEMPTS, minutes_ago=15)
+
+    assert fail_exhausted_invoices(db_session, STUCK_AFTER, MAX_ATTEMPTS) == []
+
+
+def test_failing_exhausted_first_keeps_them_out_of_release(db_session):
+    exhausted = add_invoice(
+        db_session, status=InvoiceStatus.EXTRACTING, attempts=MAX_ATTEMPTS, minutes_ago=15
+    )
+    retry = add_invoice(db_session, status=InvoiceStatus.EXTRACTING, attempts=1, minutes_ago=15)
+
+    assert fail_exhausted_invoices(db_session, STUCK_AFTER, MAX_ATTEMPTS) == [exhausted]
+    assert release_stuck_invoices(db_session, STUCK_AFTER) == [retry]

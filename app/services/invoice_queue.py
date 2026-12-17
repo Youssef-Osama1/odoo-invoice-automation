@@ -1,0 +1,64 @@
+from datetime import timedelta
+
+from sqlalchemy import func, update
+from sqlalchemy.orm import Session
+
+from app.models import Invoice
+from app.models.enums import InvoiceStatus
+
+WORKING_STATUSES = (InvoiceStatus.EXTRACTING, InvoiceStatus.VALIDATING)
+
+
+def claim_invoice(session: Session, invoice_id: int) -> Invoice | None:
+    statement = (
+        update(Invoice)
+        .where(Invoice.id == invoice_id, Invoice.status == InvoiceStatus.RECEIVED)
+        .values(status=InvoiceStatus.EXTRACTING, attempts=Invoice.attempts + 1, error=None)
+        .returning(Invoice)
+    )
+    invoice = session.scalar(statement)
+    session.commit()
+    return invoice
+
+
+def fail_invoice(session: Session, invoice_id: int, error: str) -> None:
+    statement = (
+        update(Invoice)
+        .where(Invoice.id == invoice_id, Invoice.status.in_(WORKING_STATUSES))
+        .values(status=InvoiceStatus.FAILED, error=error)
+    )
+    session.execute(statement)
+    session.commit()
+
+
+def fail_exhausted_invoices(
+    session: Session, older_than: timedelta, max_attempts: int
+) -> list[int]:
+    statement = (
+        update(Invoice)
+        .where(
+            Invoice.status.in_(WORKING_STATUSES),
+            Invoice.updated_at < func.now() - older_than,
+            Invoice.attempts >= max_attempts,
+        )
+        .values(status=InvoiceStatus.FAILED, error=f"Gave up after {max_attempts} attempts")
+        .returning(Invoice.id)
+    )
+    invoice_ids = list(session.scalars(statement))
+    session.commit()
+    return invoice_ids
+
+
+def release_stuck_invoices(session: Session, older_than: timedelta) -> list[int]:
+    statement = (
+        update(Invoice)
+        .where(
+            Invoice.status.in_((InvoiceStatus.RECEIVED, *WORKING_STATUSES)),
+            Invoice.updated_at < func.now() - older_than,
+        )
+        .values(status=InvoiceStatus.RECEIVED, updated_at=func.now())
+        .returning(Invoice.id)
+    )
+    invoice_ids = list(session.scalars(statement))
+    session.commit()
+    return invoice_ids
