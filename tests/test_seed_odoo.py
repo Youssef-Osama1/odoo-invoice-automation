@@ -13,17 +13,23 @@ from scripts.seed_odoo import (
     PRODUCTS,
     PURCHASE_ORDERS,
     RECEIPTS,
+    SERVICE_TAG,
     VENDORS,
     find_country_id,
     find_variant_ids,
+    seed_bank_accounts,
     seed_company,
     seed_products,
     seed_purchase_orders,
     seed_receipts,
+    seed_service_tag,
     seed_vendors,
 )
 
 EGYPT_ID = 65
+TAG_ID = 77
+GOODS_VENDORS = [v for v in VENDORS if not v.get("service")]
+SERVICE_VENDORS = [v for v in VENDORS if v.get("service")]
 
 
 class FakeOdoo:
@@ -32,6 +38,8 @@ class FakeOdoo:
         self.fail_write = fail_write
         self.calls: list[tuple[str, dict]] = []
         self.partners: list[dict] = []
+        self.tags: list[dict] = []
+        self.banks: list[dict] = []
         self.products: list[dict] = []
         self.orders: list[dict] = []
         self.variants: list[dict] = []
@@ -120,6 +128,8 @@ class FakeOdoo:
             return httpx.Response(200, json=True)
         store = {
             "res.partner": self.partners,
+            "res.partner.category": self.tags,
+            "res.partner.bank": self.banks,
             "product.template": self.products,
             "purchase.order": self.orders,
         }.get(model)
@@ -271,7 +281,8 @@ def test_vendors_have_unique_names_and_tax_ids():
     names = [v["name"] for v in VENDORS]
     vats = [v["vat"] for v in VENDORS]
 
-    assert len(VENDORS) == 6
+    assert len(GOODS_VENDORS) == 6
+    assert len(SERVICE_VENDORS) == 2
     assert len(set(names)) == len(names)
     assert len(set(vats)) == len(vats)
 
@@ -286,24 +297,44 @@ def test_vendor_tax_id_is_nine_digits_starting_with_000(vendor):
 def test_seed_vendors_creates_every_vendor_as_egyptian_supplier_company():
     fake = FakeOdoo()
 
-    seed_vendors(fake.client(), EGYPT_ID)
+    seed_vendors(fake.client(), EGYPT_ID, TAG_ID)
 
     created = [body["vals_list"][0] for body in fake.creates()]
     assert [v["name"] for v in created] == [v["name"] for v in VENDORS]
     for vals, vendor in zip(created, VENDORS, strict=True):
-        assert vals == {
-            "name": vendor["name"],
-            "vat": vendor["vat"],
-            "is_company": True,
-            "supplier_rank": 1,
-            "country_id": EGYPT_ID,
-        }
+        assert vals["name"] == vendor["name"]
+        assert vals["vat"] == vendor["vat"]
+        assert vals["is_company"] is True
+        assert vals["supplier_rank"] == 1
+        assert vals["country_id"] == EGYPT_ID
+
+
+def test_seed_vendors_tags_only_service_vendors():
+    fake = FakeOdoo()
+
+    seed_vendors(fake.client(), EGYPT_ID, TAG_ID)
+
+    created = {b["vals_list"][0]["name"]: b["vals_list"][0] for b in fake.creates()}
+    for vendor in SERVICE_VENDORS:
+        assert created[vendor["name"]]["category_id"] == [[6, 0, [TAG_ID]]]
+    for vendor in GOODS_VENDORS:
+        assert "category_id" not in created[vendor["name"]]
+
+
+def test_seed_vendors_does_not_send_seed_only_keys_to_odoo():
+    fake = FakeOdoo()
+
+    seed_vendors(fake.client(), EGYPT_ID, TAG_ID)
+
+    for body in fake.creates():
+        assert "iban" not in body["vals_list"][0]
+        assert "service" not in body["vals_list"][0]
 
 
 def test_seed_vendors_looks_up_each_vendor_by_tax_id():
     fake = FakeOdoo()
 
-    seed_vendors(fake.client(), EGYPT_ID)
+    seed_vendors(fake.client(), EGYPT_ID, TAG_ID)
 
     searched = [body["domain"] for path, body in fake.calls if path == "res.partner/search_read"]
     assert searched == [[["vat", "=", v["vat"]]] for v in VENDORS]
@@ -312,7 +343,7 @@ def test_seed_vendors_looks_up_each_vendor_by_tax_id():
 def test_seed_vendors_returns_name_to_id_map():
     fake = FakeOdoo()
 
-    vendor_ids = seed_vendors(fake.client(), EGYPT_ID)
+    vendor_ids = seed_vendors(fake.client(), EGYPT_ID, TAG_ID)
 
     assert list(vendor_ids) == [v["name"] for v in VENDORS]
     assert sorted(vendor_ids.values()) == [p["id"] for p in fake.partners]
@@ -322,8 +353,8 @@ def test_seed_vendors_is_safe_to_run_twice():
     fake = FakeOdoo()
     client = fake.client()
 
-    first = seed_vendors(client, EGYPT_ID)
-    second = seed_vendors(client, EGYPT_ID)
+    first = seed_vendors(client, EGYPT_ID, TAG_ID)
+    second = seed_vendors(client, EGYPT_ID, TAG_ID)
 
     assert len(fake.creates()) == len(VENDORS)
     assert len(fake.partners) == len(VENDORS)
@@ -335,7 +366,7 @@ def test_seed_vendors_skips_existing_and_creates_missing():
     existing = VENDORS[0]
     fake.partners.append({**existing, "id": 7})
 
-    vendor_ids = seed_vendors(fake.client(), EGYPT_ID)
+    vendor_ids = seed_vendors(fake.client(), EGYPT_ID, TAG_ID)
 
     assert vendor_ids[existing["name"]] == 7
     created_names = [body["vals_list"][0]["name"] for body in fake.creates()]
@@ -348,7 +379,7 @@ def test_seed_vendors_logs_only_created_vendors(caplog):
     fake.partners.append({**VENDORS[0], "id": 7})
 
     with caplog.at_level(logging.INFO, logger="scripts.seed_odoo"):
-        seed_vendors(fake.client(), EGYPT_ID)
+        seed_vendors(fake.client(), EGYPT_ID, TAG_ID)
 
     assert f"Vendor {VENDORS[0]['name']} created" not in caplog.text
     assert f"Vendor {VENDORS[1]['name']} created" in caplog.text
@@ -489,8 +520,16 @@ def test_purchase_orders_have_unique_refs():
     assert len(set(refs)) == len(refs)
 
 
-def test_every_vendor_has_one_purchase_order():
-    assert sorted(po["vendor"] for po in PURCHASE_ORDERS) == sorted(VENDOR_IDS)
+def test_every_goods_vendor_has_one_purchase_order():
+    expected = sorted(v["name"] for v in GOODS_VENDORS)
+
+    assert sorted(po["vendor"] for po in PURCHASE_ORDERS) == expected
+
+
+def test_service_vendors_have_no_purchase_orders():
+    service_names = {v["name"] for v in SERVICE_VENDORS}
+
+    assert not any(po["vendor"] in service_names for po in PURCHASE_ORDERS)
 
 
 def test_purchase_order_lines_use_known_products_with_positive_values():
@@ -748,3 +787,112 @@ def test_main_validates_receipts(patched_main):
 
     assert len(fake.validated) == len(RECEIPTS)
     assert sum(p["state"] == "assigned" for p in fake.pickings) == 1
+
+
+def iban_is_valid(iban: str) -> bool:
+    rearranged = iban[4:] + iban[:4]
+    return int("".join(str(int(c, 36)) for c in rearranged)) % 97 == 1
+
+
+def test_service_tag_name():
+    assert SERVICE_TAG == "Service Vendor"
+
+
+def test_seed_service_tag_creates_tag_when_missing():
+    fake = FakeOdoo()
+
+    tag_id = seed_service_tag(fake.client())
+
+    assert fake.tags == [{"name": "Service Vendor", "id": tag_id}]
+
+
+def test_seed_service_tag_reuses_existing_tag():
+    fake = FakeOdoo()
+    fake.tags.append({"name": "Service Vendor", "id": 5})
+
+    assert seed_service_tag(fake.client()) == 5
+    assert fake.creates("res.partner.category") == []
+
+
+def test_seed_service_tag_logs_only_when_created(caplog):
+    fake = FakeOdoo()
+    client = fake.client()
+
+    with caplog.at_level(logging.INFO, logger="scripts.seed_odoo"):
+        seed_service_tag(client)
+        seed_service_tag(client)
+
+    assert caplog.text.count("Tag Service Vendor created") == 1
+
+
+def test_vendor_ibans_are_unique():
+    ibans = [v["iban"] for v in VENDORS]
+
+    assert len(set(ibans)) == len(ibans)
+
+
+@pytest.mark.parametrize("vendor", VENDORS, ids=lambda v: v["name"])
+def test_vendor_iban_is_a_valid_fictional_egyptian_iban(vendor):
+    iban = vendor["iban"]
+
+    assert iban.startswith("EG")
+    assert len(iban) == 29
+    assert iban[2:].isdigit()
+    assert iban[4:12] == "00000000"
+    assert iban_is_valid(iban)
+
+
+def test_seed_bank_accounts_links_each_iban_to_its_vendor():
+    fake = FakeOdoo()
+
+    seed_bank_accounts(fake.client(), VENDOR_IDS)
+
+    created = [b["vals_list"][0] for b in fake.creates("res.partner.bank")]
+    assert created == [
+        {"acc_number": v["iban"], "partner_id": VENDOR_IDS[v["name"]]} for v in VENDORS
+    ]
+
+
+def test_seed_bank_accounts_looks_up_by_account_number():
+    fake = FakeOdoo()
+
+    seed_bank_accounts(fake.client(), VENDOR_IDS)
+
+    searched = [b["domain"] for path, b in fake.calls if path == "res.partner.bank/search_read"]
+    assert searched == [[["acc_number", "=", v["iban"]]] for v in VENDORS]
+
+
+def test_seed_bank_accounts_is_safe_to_run_twice():
+    fake = FakeOdoo()
+    client = fake.client()
+
+    seed_bank_accounts(client, VENDOR_IDS)
+    seed_bank_accounts(client, VENDOR_IDS)
+
+    assert len(fake.banks) == len(VENDORS)
+
+
+def test_seed_bank_accounts_skips_existing_account(caplog):
+    fake = FakeOdoo()
+    first = VENDORS[0]
+    fake.banks.append({"acc_number": first["iban"], "id": 3})
+
+    with caplog.at_level(logging.INFO, logger="scripts.seed_odoo"):
+        seed_bank_accounts(fake.client(), VENDOR_IDS)
+
+    assert len(fake.banks) == len(VENDORS)
+    assert f"Bank account added for {first['name']}" not in caplog.text
+    assert f"Bank account added for {VENDORS[1]['name']}" in caplog.text
+
+
+def test_main_seeds_service_vendors_with_tag_and_all_bank_accounts(patched_main):
+    run, _, fake = patched_main
+
+    run("admin-key")
+
+    tag_id = fake.tags[0]["id"]
+    tagged = [p["name"] for p in fake.partners if p.get("category_id") == [[6, 0, [tag_id]]]]
+    assert tagged == [v["name"] for v in SERVICE_VENDORS]
+    partner_ids = {p["id"] for p in fake.partners}
+    assert len(fake.banks) == len(VENDORS)
+    assert all(bank["partner_id"] in partner_ids for bank in fake.banks)

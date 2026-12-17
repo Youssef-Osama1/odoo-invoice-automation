@@ -6,13 +6,27 @@ from app.core.logging import setup_logging
 
 COMPANY_NAME = "GenZ's"
 
+SERVICE_TAG = "Service Vendor"
+
 VENDORS = [
-    {"name": "YONYO", "vat": "000100101"},
-    {"name": "VOID", "vat": "000100202"},
-    {"name": "27", "vat": "000100303"},
-    {"name": "KYMA", "vat": "000100404"},
-    {"name": "DUKE", "vat": "000100505"},
-    {"name": "VEGA", "vat": "000100606"},
+    {"name": "YONYO", "vat": "000100101", "iban": "EG050000000000000000000100101"},
+    {"name": "VOID", "vat": "000100202", "iban": "EG750000000000000000000100102"},
+    {"name": "27", "vat": "000100303", "iban": "EG480000000000000000000100103"},
+    {"name": "KYMA", "vat": "000100404", "iban": "EG210000000000000000000100104"},
+    {"name": "DUKE", "vat": "000100505", "iban": "EG910000000000000000000100105"},
+    {"name": "VEGA", "vat": "000100606", "iban": "EG640000000000000000000100106"},
+    {
+        "name": "Swift Courier",
+        "vat": "000100707",
+        "iban": "EG370000000000000000000100107",
+        "service": True,
+    },
+    {
+        "name": "Mall Management Co.",
+        "vat": "000100808",
+        "iban": "EG100000000000000000000100108",
+        "service": True,
+    },
 ]
 
 PRODUCTS = [
@@ -63,18 +77,46 @@ def find_country_id(odoo: OdooClient, code: str) -> int:
     return odoo.search_read("res.country", [("code", "=", code)], ["id"], limit=1)[0]["id"]
 
 
-def seed_vendors(odoo: OdooClient, country_id: int) -> dict[str, int]:
+def seed_service_tag(odoo: OdooClient) -> int:
+    found = odoo.search_read("res.partner.category", [("name", "=", SERVICE_TAG)], ["id"], limit=1)
+    if found:
+        return found[0]["id"]
+    tag_id = odoo.call("res.partner.category", "create", vals_list=[{"name": SERVICE_TAG}])[0]
+    logger.info("Tag %s created with id %s", SERVICE_TAG, tag_id)
+    return tag_id
+
+
+def seed_vendors(odoo: OdooClient, country_id: int, service_tag_id: int) -> dict[str, int]:
     vendor_ids: dict[str, int] = {}
     for vendor in VENDORS:
         found = odoo.search_read("res.partner", [("vat", "=", vendor["vat"])], ["id"], limit=1)
         if found:
             vendor_ids[vendor["name"]] = found[0]["id"]
             continue
-        vals = {**vendor, "is_company": True, "supplier_rank": 1, "country_id": country_id}
+        vals = {
+            "name": vendor["name"],
+            "vat": vendor["vat"],
+            "is_company": True,
+            "supplier_rank": 1,
+            "country_id": country_id,
+        }
+        if vendor.get("service"):
+            vals["category_id"] = [(6, 0, [service_tag_id])]
         created = odoo.call("res.partner", "create", vals_list=[vals])
         vendor_ids[vendor["name"]] = created[0]
         logger.info("Vendor %s created with id %s", vendor["name"], created[0])
     return vendor_ids
+
+
+def seed_bank_accounts(odoo: OdooClient, vendor_ids: dict[str, int]) -> None:
+    for vendor in VENDORS:
+        iban = vendor["iban"]
+        found = odoo.search_read("res.partner.bank", [("acc_number", "=", iban)], ["id"], limit=1)
+        if found:
+            continue
+        vals = {"acc_number": iban, "partner_id": vendor_ids[vendor["name"]]}
+        odoo.call("res.partner.bank", "create", vals_list=[vals])
+        logger.info("Bank account added for %s", vendor["name"])
 
 
 def seed_products(odoo: OdooClient) -> dict[str, int]:
@@ -163,7 +205,9 @@ def main() -> None:
     odoo = build_odoo_client(api_key=admin_key)
     seed_company(odoo)
     egypt_id = find_country_id(odoo, "EG")
-    vendor_ids = seed_vendors(odoo, egypt_id)
+    service_tag_id = seed_service_tag(odoo)
+    vendor_ids = seed_vendors(odoo, egypt_id, service_tag_id)
+    seed_bank_accounts(odoo, vendor_ids)
     seed_products(odoo)
     variant_ids = find_variant_ids(odoo, [p["default_code"] for p in PRODUCTS])
     po_ids = seed_purchase_orders(odoo, vendor_ids, variant_ids)
