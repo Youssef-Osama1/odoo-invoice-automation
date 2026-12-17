@@ -15,6 +15,7 @@ REQUIRED_ENV = {
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch):
     monkeypatch.delenv("LOG_LEVEL", raising=False)
+    monkeypatch.delenv("ODOO_ADMIN_API_KEY", raising=False)
     for key, value in REQUIRED_ENV.items():
         monkeypatch.setenv(key, value)
 
@@ -97,3 +98,21 @@ def test_get_settings_returns_the_same_instance():
     assert get_settings() is get_settings()
 
     get_settings.cache_clear()
+
+
+def test_odoo_admin_api_key_is_optional():
+    assert Settings(_env_file=None).odoo_admin_api_key is None
+
+
+def test_reads_odoo_admin_api_key(monkeypatch):
+    monkeypatch.setenv("ODOO_ADMIN_API_KEY", "admin-key")
+
+    assert Settings(_env_file=None).odoo_admin_api_key.get_secret_value() == "admin-key"
+
+
+def test_odoo_admin_api_key_is_hidden_when_printed(monkeypatch):
+    monkeypatch.setenv("ODOO_ADMIN_API_KEY", "admin-key")
+    settings = Settings(_env_file=None)
+    printed = f"{settings!r} {settings} {settings.odoo_admin_api_key}"
+
+    assert "admin-key" not in printed

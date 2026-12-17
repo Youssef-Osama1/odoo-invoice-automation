@@ -1,6 +1,7 @@
 from typing import Any
 
 import httpx
+from pydantic import SecretStr
 
 from app.core.config import get_settings
 
@@ -32,12 +33,13 @@ class OdooClient:
         return self.call(model, "search_read", **params)
 
 
-def build_odoo_client() -> OdooClient:
+def build_odoo_client(api_key: SecretStr | None = None) -> OdooClient:
     settings = get_settings()
+    key = api_key or settings.odoo_api_key
     http = httpx.Client(
         base_url=settings.odoo_url,
         headers={
-            "Authorization": f"bearer {settings.odoo_api_key.get_secret_value()}",
+            "Authorization": f"bearer {key.get_secret_value()}",
             "X-Odoo-Database": settings.odoo_db,
         },
         timeout=30,

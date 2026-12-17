@@ -2,6 +2,7 @@ import json
 
 import httpx
 import pytest
+from pydantic import SecretStr
 
 from app.clients import odoo as odoo_module
 from app.clients.odoo import OdooClient, OdooError, build_odoo_client
@@ -135,3 +136,16 @@ def test_build_odoo_client_sets_a_timeout(odoo_settings):
     client = build_odoo_client()
 
     assert client._http.timeout.read == 30
+
+
+def test_build_odoo_client_uses_given_api_key(odoo_settings):
+    client = build_odoo_client(api_key=SecretStr("admin-key"))
+
+    assert client._http.headers["Authorization"] == "bearer admin-key"
+
+
+def test_build_odoo_client_keeps_base_url_and_database_with_given_key(odoo_settings):
+    client = build_odoo_client(api_key=SecretStr("admin-key"))
+
+    assert str(client._http.base_url) == "http://odoo.example:8069"
+    assert client._http.headers["X-Odoo-Database"] == "company"

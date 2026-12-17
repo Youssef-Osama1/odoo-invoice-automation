@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     odoo_url: str
     odoo_db: str
     odoo_api_key: SecretStr
+    odoo_admin_api_key: SecretStr | None = None
 
 
 @lru_cache
