@@ -111,3 +111,27 @@ def test_schema_has_no_nesting_beyond_lines():
     schema = InvoiceExtraction.model_json_schema()
 
     assert set(schema["$defs"]) == {"ExtractedLine"}
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("invoice_number", "X" * 65),
+        ("vendor_name", "V" * 256),
+        ("currency", "EGPX"),
+        ("iban", "EG" + "0" * 40),
+        ("total", "99999999999"),
+    ],
+)
+def test_values_too_big_for_the_database_are_rejected(field, value):
+    with pytest.raises(ValidationError):
+        InvoiceExtraction(**{field: value})
+
+
+def test_line_amount_too_big_is_rejected():
+    with pytest.raises(ValidationError):
+        ExtractedLine(unit_price="1e12")
+
+
+def test_scientific_notation_is_read_as_a_number():
+    assert InvoiceExtraction(total="2.5e3").total == Decimal("2500")

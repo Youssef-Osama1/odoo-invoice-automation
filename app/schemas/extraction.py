@@ -1,10 +1,14 @@
 import re
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
+from typing import Annotated
 
 from pydantic import BaseModel, Field, field_validator
 
 MAX_LINES = 200
+MAX_AMOUNT = Decimal("9999999999")
+
+Amount = Annotated[Decimal | None, Field(ge=-MAX_AMOUNT, le=MAX_AMOUNT)]
 
 
 def blank_to_none(value: object) -> object:
@@ -15,16 +19,21 @@ def blank_to_none(value: object) -> object:
 
 def clean_amount(value: object) -> object:
     if isinstance(value, str):
+        try:
+            Decimal(value.strip())
+            return value.strip()
+        except InvalidOperation:
+            pass
         cleaned = re.sub(r"[^\d.\-]", "", value.replace(",", ""))
         return cleaned or None
     return value
 
 
 class ExtractedLine(BaseModel):
-    description: str | None = None
-    quantity: Decimal | None = None
-    unit_price: Decimal | None = None
-    line_total: Decimal | None = None
+    description: str | None = Field(default=None, max_length=1000)
+    quantity: Amount = None
+    unit_price: Amount = None
+    line_total: Amount = None
 
     @field_validator("description", mode="before")
     @classmethod
@@ -38,17 +47,17 @@ class ExtractedLine(BaseModel):
 
 
 class InvoiceExtraction(BaseModel):
-    vendor_name: str | None = None
-    vendor_tax_id: str | None = None
-    invoice_number: str | None = None
+    vendor_name: str | None = Field(default=None, max_length=255)
+    vendor_tax_id: str | None = Field(default=None, max_length=32)
+    invoice_number: str | None = Field(default=None, max_length=64)
     invoice_date: date | None = None
     due_date: date | None = None
-    po_number: str | None = None
-    currency: str | None = None
-    subtotal: Decimal | None = None
-    tax_amount: Decimal | None = None
-    total: Decimal | None = None
-    iban: str | None = None
+    po_number: str | None = Field(default=None, max_length=64)
+    currency: str | None = Field(default=None, max_length=3)
+    subtotal: Amount = None
+    tax_amount: Amount = None
+    total: Amount = None
+    iban: str | None = Field(default=None, max_length=34)
     lines: list[ExtractedLine] = Field(default_factory=list, max_length=MAX_LINES)
 
     @field_validator(
