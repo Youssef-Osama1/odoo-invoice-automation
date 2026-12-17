@@ -12,12 +12,14 @@ from scripts.seed_odoo import (
     COMPANY_NAME,
     PRODUCTS,
     PURCHASE_ORDERS,
+    RECEIPTS,
     VENDORS,
     find_country_id,
     find_variant_ids,
     seed_company,
     seed_products,
     seed_purchase_orders,
+    seed_receipts,
     seed_vendors,
 )
 
@@ -34,7 +36,27 @@ class FakeOdoo:
         self.orders: list[dict] = []
         self.variants: list[dict] = []
         self.confirmed: list[int] = []
+        self.pickings: list[dict] = []
+        self.moves: list[dict] = []
+        self.validated: list[tuple[int, dict]] = []
         self.next_id = 100
+
+    def add_picking(self, po_id: int, quantities: dict[int, int], state: str = "assigned") -> int:
+        picking_id = self.next_id
+        self.next_id += 1
+        self.pickings.append({"id": picking_id, "purchase_id": po_id, "state": state})
+        for variant_id, qty in quantities.items():
+            self.moves.append(
+                {
+                    "id": self.next_id,
+                    "picking_id": picking_id,
+                    "product_id": [variant_id, f"variant {variant_id}"],
+                    "quantity": qty,
+                    "picked": False,
+                }
+            )
+            self.next_id += 1
+        return picking_id
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path.removeprefix("/json/2/")
@@ -63,6 +85,38 @@ class FakeOdoo:
                 if order["id"] in body["ids"]:
                     order["state"] = "purchase"
                     self.confirmed.append(order["id"])
+                    quantities = {
+                        line[2]["product_id"]: line[2]["product_qty"]
+                        for line in order.get("order_line", [])
+                    }
+                    self.add_picking(order["id"], quantities)
+            return httpx.Response(200, json=True)
+        if path == "stock.picking/search_read":
+            po_id = body["domain"][0][2]
+            found = [
+                {"id": p["id"], "state": p["state"]}
+                for p in self.pickings
+                if p["purchase_id"] == po_id
+            ]
+            return httpx.Response(200, json=found[: body.get("limit")])
+        if path == "stock.move/search_read":
+            picking_id = body["domain"][0][2]
+            found = [
+                {"id": m["id"], "product_id": m["product_id"]}
+                for m in self.moves
+                if m["picking_id"] == picking_id
+            ]
+            return httpx.Response(200, json=found)
+        if path == "stock.move/write":
+            for move in self.moves:
+                if move["id"] in body["ids"]:
+                    move.update(body["vals"])
+            return httpx.Response(200, json=True)
+        if path == "stock.picking/button_validate":
+            for picking in self.pickings:
+                if picking["id"] in body["ids"]:
+                    picking["state"] = "done"
+                    self.validated.append((picking["id"], body.get("context", {})))
             return httpx.Response(200, json=True)
         store = {
             "res.partner": self.partners,
@@ -559,3 +613,138 @@ def test_main_seeds_and_confirms_purchase_orders_with_seeded_ids(patched_main):
         line[2]["product_id"] in variant_ids for vals in created for line in vals["order_line"]
     )
     assert len(fake.confirmed) == len(PURCHASE_ORDERS)
+
+
+def seeded_orders(fake: FakeOdoo) -> dict[str, int]:
+    return seed_purchase_orders(fake.client(), VENDOR_IDS, VARIANT_IDS)
+
+
+def moves_by_code(fake: FakeOdoo, po_id: int) -> dict[str, dict]:
+    codes = {variant_id: code for code, variant_id in VARIANT_IDS.items()}
+    picking_ids = {p["id"] for p in fake.pickings if p["purchase_id"] == po_id}
+    return {codes[m["product_id"][0]]: m for m in fake.moves if m["picking_id"] in picking_ids}
+
+
+def test_receipts_refer_to_known_orders_and_their_products():
+    orders = {po["ref"]: po for po in PURCHASE_ORDERS}
+    for ref, received in RECEIPTS.items():
+        ordered = {code: qty for code, qty, _ in orders[ref]["lines"]}
+        assert set(received) == set(ordered)
+        assert all(0 < received[code] <= ordered[code] for code in received)
+
+
+def test_receipts_cover_full_partial_and_missing_deliveries():
+    orders = {po["ref"]: {code: qty for code, qty, _ in po["lines"]} for po in PURCHASE_ORDERS}
+    full = [ref for ref, received in RECEIPTS.items() if received == orders[ref]]
+    partial = [ref for ref, received in RECEIPTS.items() if received != orders[ref]]
+    missing = [ref for ref in orders if ref not in RECEIPTS]
+
+    assert full
+    assert partial == ["VOID-SO-2001"]
+    assert missing == ["27-SO-3001"]
+
+
+def test_seed_receipts_sets_received_quantities_and_marks_picked():
+    fake = FakeOdoo()
+    po_ids = seeded_orders(fake)
+
+    seed_receipts(fake.client(), po_ids, VARIANT_IDS)
+
+    for ref, received in RECEIPTS.items():
+        moves = moves_by_code(fake, po_ids[ref])
+        for code, qty in received.items():
+            assert moves[code]["quantity"] == qty
+            assert moves[code]["picked"] is True
+
+
+def test_seed_receipts_records_short_shipment():
+    fake = FakeOdoo()
+    po_ids = seeded_orders(fake)
+
+    seed_receipts(fake.client(), po_ids, VARIANT_IDS)
+
+    assert moves_by_code(fake, po_ids["VOID-SO-2001"])["HOOD-BSC"]["quantity"] == 25
+
+
+def test_seed_receipts_validates_without_backorder():
+    fake = FakeOdoo()
+    po_ids = seeded_orders(fake)
+
+    seed_receipts(fake.client(), po_ids, VARIANT_IDS)
+
+    assert len(fake.validated) == len(RECEIPTS)
+    for picking_id, context in fake.validated:
+        assert context == {"skip_backorder": True, "picking_ids_not_to_backorder": [picking_id]}
+
+
+def test_seed_receipts_leaves_undelivered_order_open():
+    fake = FakeOdoo()
+    po_ids = seeded_orders(fake)
+
+    seed_receipts(fake.client(), po_ids, VARIANT_IDS)
+
+    picking = next(p for p in fake.pickings if p["purchase_id"] == po_ids["27-SO-3001"])
+    assert picking["state"] == "assigned"
+    assert all(not m["picked"] for m in moves_by_code(fake, po_ids["27-SO-3001"]).values())
+
+
+def test_seed_receipts_writes_moves_before_validating():
+    fake = FakeOdoo()
+    po_ids = seeded_orders(fake)
+    fake.calls.clear()
+
+    seed_receipts(fake.client(), po_ids, VARIANT_IDS)
+
+    steps = ("stock.move/write", "stock.picking/button_validate")
+    paths = [path for path, _ in fake.calls if path in steps]
+    first_ref = next(iter(RECEIPTS))
+    line_count = len(RECEIPTS[first_ref])
+    assert paths[:line_count] == ["stock.move/write"] * line_count
+    assert paths[line_count] == "stock.picking/button_validate"
+
+
+def test_seed_receipts_is_safe_to_run_twice():
+    fake = FakeOdoo()
+    po_ids = seeded_orders(fake)
+    client = fake.client()
+
+    seed_receipts(client, po_ids, VARIANT_IDS)
+    seed_receipts(client, po_ids, VARIANT_IDS)
+
+    assert len(fake.validated) == len(RECEIPTS)
+
+
+def test_seed_receipts_skips_done_picking():
+    fake = FakeOdoo()
+    ref = next(iter(RECEIPTS))
+    po_ids = {r: i for i, r in enumerate(RECEIPTS, start=1)}
+    done_id = fake.add_picking(po_ids[ref], {VARIANT_IDS["TEE-OVS"]: 20}, state="done")
+    for other in list(RECEIPTS)[1:]:
+        quantities = {VARIANT_IDS[code]: qty for code, qty in RECEIPTS[other].items()}
+        fake.add_picking(po_ids[other], quantities)
+
+    seed_receipts(fake.client(), po_ids, VARIANT_IDS)
+
+    assert done_id not in [picking_id for picking_id, _ in fake.validated]
+    assert len(fake.validated) == len(RECEIPTS) - 1
+
+
+def test_seed_receipts_logs_validated_receipts(caplog):
+    fake = FakeOdoo()
+    po_ids = seeded_orders(fake)
+
+    with caplog.at_level(logging.INFO, logger="scripts.seed_odoo"):
+        seed_receipts(fake.client(), po_ids, VARIANT_IDS)
+
+    for ref in RECEIPTS:
+        assert f"Receipt for {ref} validated" in caplog.text
+    assert "Receipt for 27-SO-3001" not in caplog.text
+
+
+def test_main_validates_receipts(patched_main):
+    run, _, fake = patched_main
+
+    run("admin-key")
+
+    assert len(fake.validated) == len(RECEIPTS)
+    assert sum(p["state"] == "assigned" for p in fake.pickings) == 1

@@ -41,6 +41,14 @@ PURCHASE_ORDERS = [
     },
 ]
 
+RECEIPTS = {
+    "YONYO-SO-1001": {"TEE-OVS": 20, "HOOD-BSC": 10},
+    "VOID-SO-2001": {"HOOD-BSC": 25},
+    "KYMA-SO-4001": {"PANT-CRG": 25},
+    "DUKE-SO-5001": {"BAG-TOT": 40},
+    "VEGA-SO-6001": {"HOOD-BSC": 40, "PANT-CRG": 20},
+}
+
 logger = logging.getLogger(__name__)
 
 
@@ -121,6 +129,32 @@ def seed_purchase_orders(
     return po_ids
 
 
+def seed_receipts(odoo: OdooClient, po_ids: dict[str, int], variant_ids: dict[str, int]) -> None:
+    codes = {variant_id: code for code, variant_id in variant_ids.items()}
+    for ref, received in RECEIPTS.items():
+        picking = odoo.search_read(
+            "stock.picking", [("purchase_id", "=", po_ids[ref])], ["state"], limit=1
+        )[0]
+        if picking["state"] == "done":
+            continue
+        moves = odoo.search_read("stock.move", [("picking_id", "=", picking["id"])], ["product_id"])
+        for move in moves:
+            code = codes[move["product_id"][0]]
+            odoo.call(
+                "stock.move",
+                "write",
+                ids=[move["id"]],
+                vals={"quantity": received[code], "picked": True},
+            )
+        odoo.call(
+            "stock.picking",
+            "button_validate",
+            ids=[picking["id"]],
+            context={"skip_backorder": True, "picking_ids_not_to_backorder": [picking["id"]]},
+        )
+        logger.info("Receipt for %s validated", ref)
+
+
 def main() -> None:
     setup_logging()
     admin_key = get_settings().odoo_admin_api_key
@@ -132,7 +166,8 @@ def main() -> None:
     vendor_ids = seed_vendors(odoo, egypt_id)
     seed_products(odoo)
     variant_ids = find_variant_ids(odoo, [p["default_code"] for p in PRODUCTS])
-    seed_purchase_orders(odoo, vendor_ids, variant_ids)
+    po_ids = seed_purchase_orders(odoo, vendor_ids, variant_ids)
+    seed_receipts(odoo, po_ids, variant_ids)
 
 
 if __name__ == "__main__":
