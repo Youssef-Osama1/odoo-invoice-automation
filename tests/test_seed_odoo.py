@@ -11,10 +11,13 @@ from scripts import seed_odoo
 from scripts.seed_odoo import (
     COMPANY_NAME,
     PRODUCTS,
+    PURCHASE_ORDERS,
     VENDORS,
     find_country_id,
+    find_variant_ids,
     seed_company,
     seed_products,
+    seed_purchase_orders,
     seed_vendors,
 )
 
@@ -28,6 +31,9 @@ class FakeOdoo:
         self.calls: list[tuple[str, dict]] = []
         self.partners: list[dict] = []
         self.products: list[dict] = []
+        self.orders: list[dict] = []
+        self.variants: list[dict] = []
+        self.confirmed: list[int] = []
         self.next_id = 100
 
     def handler(self, request: httpx.Request) -> httpx.Response:
@@ -44,15 +50,42 @@ class FakeOdoo:
             code = body["domain"][0][2]
             return httpx.Response(200, json=[{"id": EGYPT_ID}] if code == "EG" else [])
         model, method = path.split("/")
-        store = {"res.partner": self.partners, "product.template": self.products}.get(model)
+        if path == "product.product/search_read":
+            codes = body["domain"][0][2]
+            found = [
+                {"id": v["id"], "default_code": v["default_code"]}
+                for v in self.variants
+                if v["default_code"] in codes
+            ]
+            return httpx.Response(200, json=found)
+        if path == "purchase.order/button_confirm":
+            for order in self.orders:
+                if order["id"] in body["ids"]:
+                    order["state"] = "purchase"
+                    self.confirmed.append(order["id"])
+            return httpx.Response(200, json=True)
+        store = {
+            "res.partner": self.partners,
+            "product.template": self.products,
+            "purchase.order": self.orders,
+        }.get(model)
         if store is not None and method == "search_read":
             field, _, value = body["domain"][0]
-            found = [{"id": r["id"]} for r in store if r[field] == value]
+            found = [
+                {"id": r["id"], **{f: r[f] for f in body["fields"] if f in r}}
+                for r in store
+                if r[field] == value
+            ]
             return httpx.Response(200, json=found[: body.get("limit")])
         if store is not None and method == "create":
             ids = []
             for vals in body["vals_list"]:
-                store.append({**vals, "id": self.next_id})
+                defaults = {"state": "draft"} if model == "purchase.order" else {}
+                store.append({**defaults, **vals, "id": self.next_id})
+                if model == "product.template":
+                    self.variants.append(
+                        {"id": self.next_id + 1000, "default_code": vals["default_code"]}
+                    )
                 ids.append(self.next_id)
                 self.next_id += 1
             return httpx.Response(200, json=ids)
@@ -368,3 +401,161 @@ def test_main_seeds_products(patched_main):
     run("admin-key")
 
     assert len(fake.creates("product.template")) == len(PRODUCTS)
+
+
+VENDOR_IDS = {v["name"]: i for i, v in enumerate(VENDORS, start=1)}
+VARIANT_IDS = {p["default_code"]: i for i, p in enumerate(PRODUCTS, start=50)}
+APPROVAL_THRESHOLD = 20_000
+TAX_RATE = 0.14
+
+
+def order_total(po: dict) -> float:
+    return sum(qty * price for _, qty, price in po["lines"]) * (1 + TAX_RATE)
+
+
+def test_find_variant_ids_fetches_all_codes_in_one_call():
+    fake = FakeOdoo()
+    fake.variants = [{"id": 11, "default_code": "TEE-OVS"}, {"id": 12, "default_code": "CAP-BSB"}]
+
+    variant_ids = find_variant_ids(fake.client(), ["TEE-OVS", "CAP-BSB"])
+
+    assert variant_ids == {"TEE-OVS": 11, "CAP-BSB": 12}
+    path, body = fake.calls[0]
+    assert len(fake.calls) == 1
+    assert path == "product.product/search_read"
+    assert body == {
+        "domain": [["default_code", "in", ["TEE-OVS", "CAP-BSB"]]],
+        "fields": ["default_code"],
+    }
+
+
+def test_purchase_orders_have_unique_refs():
+    refs = [po["ref"] for po in PURCHASE_ORDERS]
+
+    assert len(set(refs)) == len(refs)
+
+
+def test_every_vendor_has_one_purchase_order():
+    assert sorted(po["vendor"] for po in PURCHASE_ORDERS) == sorted(VENDOR_IDS)
+
+
+def test_purchase_order_lines_use_known_products_with_positive_values():
+    for po in PURCHASE_ORDERS:
+        for code, qty, price in po["lines"]:
+            assert code in VARIANT_IDS
+            assert qty > 0
+            assert price > 0
+
+
+def test_purchase_orders_cover_both_sides_of_approval_threshold():
+    totals = [order_total(po) for po in PURCHASE_ORDERS]
+
+    assert any(total > APPROVAL_THRESHOLD for total in totals)
+    assert any(total <= APPROVAL_THRESHOLD for total in totals)
+
+
+def test_seed_purchase_orders_creates_order_with_vendor_ref_and_lines():
+    fake = FakeOdoo()
+
+    seed_purchase_orders(fake.client(), VENDOR_IDS, VARIANT_IDS)
+
+    created = [body["vals_list"][0] for body in fake.creates("purchase.order")]
+    first = PURCHASE_ORDERS[0]
+    assert created[0] == {
+        "partner_id": VENDOR_IDS[first["vendor"]],
+        "partner_ref": first["ref"],
+        "order_line": [
+            [0, 0, {"product_id": VARIANT_IDS[code], "product_qty": qty, "price_unit": price}]
+            for code, qty, price in first["lines"]
+        ],
+    }
+    assert len(created) == len(PURCHASE_ORDERS)
+
+
+def test_seed_purchase_orders_confirms_every_new_order():
+    fake = FakeOdoo()
+
+    po_ids = seed_purchase_orders(fake.client(), VENDOR_IDS, VARIANT_IDS)
+
+    assert fake.confirmed == list(po_ids.values())
+    assert all(order["state"] == "purchase" for order in fake.orders)
+
+
+def test_seed_purchase_orders_looks_up_by_vendor_ref():
+    fake = FakeOdoo()
+
+    seed_purchase_orders(fake.client(), VENDOR_IDS, VARIANT_IDS)
+
+    searched = [b["domain"] for path, b in fake.calls if path == "purchase.order/search_read"]
+    assert searched == [[["partner_ref", "=", po["ref"]]] for po in PURCHASE_ORDERS]
+
+
+def test_seed_purchase_orders_returns_ref_to_id_map():
+    fake = FakeOdoo()
+
+    po_ids = seed_purchase_orders(fake.client(), VENDOR_IDS, VARIANT_IDS)
+
+    assert list(po_ids) == [po["ref"] for po in PURCHASE_ORDERS]
+    assert sorted(po_ids.values()) == [order["id"] for order in fake.orders]
+
+
+def test_seed_purchase_orders_is_safe_to_run_twice():
+    fake = FakeOdoo()
+    client = fake.client()
+
+    first = seed_purchase_orders(client, VENDOR_IDS, VARIANT_IDS)
+    second = seed_purchase_orders(client, VENDOR_IDS, VARIANT_IDS)
+
+    assert second == first
+    assert len(fake.creates("purchase.order")) == len(PURCHASE_ORDERS)
+    assert len(fake.confirmed) == len(PURCHASE_ORDERS)
+
+
+def test_seed_purchase_orders_confirms_existing_draft_without_recreating():
+    fake = FakeOdoo()
+    draft = PURCHASE_ORDERS[0]
+    fake.orders.append({"id": 9, "partner_ref": draft["ref"], "state": "draft"})
+
+    po_ids = seed_purchase_orders(fake.client(), VENDOR_IDS, VARIANT_IDS)
+
+    assert po_ids[draft["ref"]] == 9
+    assert 9 in fake.confirmed
+    created_refs = [b["vals_list"][0]["partner_ref"] for b in fake.creates("purchase.order")]
+    assert draft["ref"] not in created_refs
+
+
+def test_seed_purchase_orders_skips_confirmed_order():
+    fake = FakeOdoo()
+    done = PURCHASE_ORDERS[0]
+    fake.orders.append({"id": 9, "partner_ref": done["ref"], "state": "purchase"})
+
+    seed_purchase_orders(fake.client(), VENDOR_IDS, VARIANT_IDS)
+
+    assert 9 not in fake.confirmed
+
+
+def test_seed_purchase_orders_logs_created_and_confirmed(caplog):
+    fake = FakeOdoo()
+    first = PURCHASE_ORDERS[0]["ref"]
+
+    with caplog.at_level(logging.INFO, logger="scripts.seed_odoo"):
+        seed_purchase_orders(fake.client(), VENDOR_IDS, VARIANT_IDS)
+
+    assert f"Purchase order {first} created" in caplog.text
+    assert f"Purchase order {first} confirmed" in caplog.text
+
+
+def test_main_seeds_and_confirms_purchase_orders_with_seeded_ids(patched_main):
+    run, _, fake = patched_main
+
+    run("admin-key")
+
+    created = [b["vals_list"][0] for b in fake.creates("purchase.order")]
+    partner_ids = {p["id"] for p in fake.partners}
+    variant_ids = {v["id"] for v in fake.variants}
+    assert len(created) == len(PURCHASE_ORDERS)
+    assert all(vals["partner_id"] in partner_ids for vals in created)
+    assert all(
+        line[2]["product_id"] in variant_ids for vals in created for line in vals["order_line"]
+    )
+    assert len(fake.confirmed) == len(PURCHASE_ORDERS)

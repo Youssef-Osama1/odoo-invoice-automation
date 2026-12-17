@@ -24,6 +24,23 @@ PRODUCTS = [
     {"default_code": "SOCK-3PK", "name": "Socks 3-Pack", "standard_price": 120},
 ]
 
+PURCHASE_ORDERS = [
+    {
+        "vendor": "YONYO",
+        "ref": "YONYO-SO-1001",
+        "lines": [("TEE-OVS", 20, 350), ("HOOD-BSC", 10, 750)],
+    },
+    {"vendor": "VOID", "ref": "VOID-SO-2001", "lines": [("HOOD-BSC", 30, 750)]},
+    {"vendor": "27", "ref": "27-SO-3001", "lines": [("SOCK-3PK", 50, 120), ("CAP-BSB", 20, 250)]},
+    {"vendor": "KYMA", "ref": "KYMA-SO-4001", "lines": [("PANT-CRG", 25, 650)]},
+    {"vendor": "DUKE", "ref": "DUKE-SO-5001", "lines": [("BAG-TOT", 40, 300)]},
+    {
+        "vendor": "VEGA",
+        "ref": "VEGA-SO-6001",
+        "lines": [("HOOD-BSC", 40, 750), ("PANT-CRG", 20, 650)],
+    },
+]
+
 logger = logging.getLogger(__name__)
 
 
@@ -67,6 +84,43 @@ def seed_products(odoo: OdooClient) -> dict[str, int]:
     return product_ids
 
 
+def find_variant_ids(odoo: OdooClient, codes: list[str]) -> dict[str, int]:
+    variants = odoo.search_read(
+        "product.product", [("default_code", "in", codes)], ["default_code"]
+    )
+    return {variant["default_code"]: variant["id"] for variant in variants}
+
+
+def seed_purchase_orders(
+    odoo: OdooClient, vendor_ids: dict[str, int], variant_ids: dict[str, int]
+) -> dict[str, int]:
+    po_ids: dict[str, int] = {}
+    for po in PURCHASE_ORDERS:
+        found = odoo.search_read(
+            "purchase.order", [("partner_ref", "=", po["ref"])], ["state"], limit=1
+        )
+        if found:
+            po_id, state = found[0]["id"], found[0]["state"]
+        else:
+            lines = [
+                (0, 0, {"product_id": variant_ids[code], "product_qty": qty, "price_unit": price})
+                for code, qty, price in po["lines"]
+            ]
+            vals = {
+                "partner_id": vendor_ids[po["vendor"]],
+                "partner_ref": po["ref"],
+                "order_line": lines,
+            }
+            po_id = odoo.call("purchase.order", "create", vals_list=[vals])[0]
+            state = "draft"
+            logger.info("Purchase order %s created with id %s", po["ref"], po_id)
+        if state == "draft":
+            odoo.call("purchase.order", "button_confirm", ids=[po_id])
+            logger.info("Purchase order %s confirmed", po["ref"])
+        po_ids[po["ref"]] = po_id
+    return po_ids
+
+
 def main() -> None:
     setup_logging()
     admin_key = get_settings().odoo_admin_api_key
@@ -75,8 +129,10 @@ def main() -> None:
     odoo = build_odoo_client(api_key=admin_key)
     seed_company(odoo)
     egypt_id = find_country_id(odoo, "EG")
-    seed_vendors(odoo, egypt_id)
+    vendor_ids = seed_vendors(odoo, egypt_id)
     seed_products(odoo)
+    variant_ids = find_variant_ids(odoo, [p["default_code"] for p in PRODUCTS])
+    seed_purchase_orders(odoo, vendor_ids, variant_ids)
 
 
 if __name__ == "__main__":
