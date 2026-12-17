@@ -117,3 +117,24 @@ def test_lookup_columns_are_indexed(db_session, column):
     indexes = inspect(db_session.connection()).get_indexes("invoices")
 
     assert any(index["column_names"] == [column] for index in indexes)
+
+
+def test_attempts_start_at_zero_and_error_is_empty(db_session):
+    db_session.add(make_invoice())
+    db_session.flush()
+
+    invoice = db_session.query(Invoice).one()
+    assert invoice.attempts == 0
+    assert invoice.error is None
+
+
+def test_existing_rows_get_zero_attempts_from_the_database(db_session):
+    db_session.execute(
+        text(
+            "INSERT INTO invoices (source, status, file_hash, file_path, original_filename) "
+            "VALUES ('upload', 'received', :hash, 'x.pdf', 'x.pdf')"
+        ),
+        {"hash": "c" * 64},
+    )
+
+    assert db_session.execute(text("SELECT attempts FROM invoices")).scalar_one() == 0
