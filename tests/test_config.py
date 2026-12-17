@@ -159,3 +159,13 @@ def test_poll_interval_defaults_to_a_minute(monkeypatch):
     monkeypatch.delenv("POLL_INTERVAL_SECONDS", raising=False)
 
     assert Settings(_env_file=None).poll_interval_seconds == 60
+
+
+def test_queue_settings_have_defaults(monkeypatch):
+    for key in ("REDIS_URL", "STUCK_AFTER_MINUTES", "MAX_ATTEMPTS"):
+        monkeypatch.delenv(key, raising=False)
+    settings = Settings(_env_file=None)
+
+    assert settings.redis_url == "redis://127.0.0.1:6379/0"
+    assert settings.stuck_after_minutes == 10
+    assert settings.max_attempts == 3

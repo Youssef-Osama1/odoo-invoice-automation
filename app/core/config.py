@@ -21,6 +21,9 @@ class Settings(BaseSettings):
     google_client_secret: SecretStr | None = None
     google_refresh_token: SecretStr | None = None
     poll_interval_seconds: int = 60
+    redis_url: str = "redis://127.0.0.1:6379/0"
+    stuck_after_minutes: int = 10
+    max_attempts: int = 3
 
 
 @lru_cache
