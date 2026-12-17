@@ -11,7 +11,7 @@ from app.core.config import Settings
 SCOPES = ["https://www.googleapis.com/auth/gmail.modify"]
 TOKEN_URI = "https://oauth2.googleapis.com/token"
 PROCESSED_LABEL = "invoice-processed"
-NEW_MESSAGES_QUERY = f"in:inbox -label:{PROCESSED_LABEL}"
+NEW_MESSAGES_QUERY = f"in:inbox has:attachment filename:pdf -label:{PROCESSED_LABEL}"
 PDF_MIME_TYPE = "application/pdf"
 RETRIES = 3
 

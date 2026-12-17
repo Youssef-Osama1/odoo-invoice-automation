@@ -27,8 +27,8 @@ def gmail(service) -> GmailClient:
     return GmailClient(service)
 
 
-def test_new_messages_query_skips_processed_ones():
-    assert NEW_MESSAGES_QUERY == "in:inbox -label:invoice-processed"
+def test_new_messages_query_only_reads_unprocessed_pdf_emails():
+    assert NEW_MESSAGES_QUERY == "in:inbox has:attachment filename:pdf -label:invoice-processed"
 
 
 @pytest.mark.parametrize("data", [b"", b"a", b"ab", b"abc", PDF])
