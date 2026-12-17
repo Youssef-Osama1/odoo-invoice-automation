@@ -10,6 +10,16 @@ class OdooError(Exception):
     pass
 
 
+def error_message(response: httpx.Response) -> str:
+    try:
+        body = response.json()
+    except ValueError:
+        return response.text
+    if isinstance(body, dict) and body.get("message"):
+        return body["message"]
+    return response.text
+
+
 class OdooClient:
     def __init__(self, http: httpx.Client) -> None:
         self._http = http
@@ -20,7 +30,9 @@ class OdooClient:
     def call(self, model: str, method: str, **params: Any) -> Any:
         response = self._http.post(f"/json/2/{model}/{method}", json=params)
         if response.is_error:
-            raise OdooError(f"{model}.{method} failed ({response.status_code}): {response.text}")
+            raise OdooError(
+                f"{model}.{method} failed ({response.status_code}): {error_message(response)}"
+            )
         return response.json()
 
     def search_read(

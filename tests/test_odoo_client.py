@@ -65,10 +65,27 @@ def test_call_raises_odoo_error_on_http_error(status_code):
         client.call("res.partner", "search", domain=[])
 
 
-def test_odoo_error_includes_response_body():
-    client = make_client(recording_handler([], {"message": "Access Denied"}, 403))
+def test_odoo_error_keeps_the_message_and_drops_the_traceback():
+    payload = {"message": "Access Denied", "debug": "Traceback (most recent call last): ..."}
+    client = make_client(recording_handler([], payload, 403))
 
-    with pytest.raises(OdooError, match="Access Denied"):
+    with pytest.raises(OdooError) as raised:
+        client.call("res.partner", "search", domain=[])
+
+    assert str(raised.value) == "res.partner.search failed (403): Access Denied"
+
+
+def test_odoo_error_without_json_keeps_the_body_text():
+    client = make_client(lambda request: httpx.Response(502, text="Bad Gateway"))
+
+    with pytest.raises(OdooError, match=r"\(502\): Bad Gateway$"):
+        client.call("res.partner", "search", domain=[])
+
+
+def test_odoo_error_with_json_but_no_message_keeps_the_body_text():
+    client = make_client(recording_handler([], ["unexpected"], 500))
+
+    with pytest.raises(OdooError, match=r'\["unexpected"\]'):
         client.call("res.partner", "search", domain=[])
 
 
