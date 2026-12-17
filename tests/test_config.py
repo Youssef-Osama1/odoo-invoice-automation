@@ -129,3 +129,7 @@ def test_storage_dir_can_be_set(monkeypatch):
     monkeypatch.setenv("STORAGE_DIR", "/data/invoices")
 
     assert Settings(_env_file=None).storage_dir == Path("/data/invoices")
+
+
+def test_max_invoice_bytes_defaults_to_10_mb():
+    assert Settings(_env_file=None).max_invoice_bytes == 10 * 1024 * 1024

@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     odoo_api_key: SecretStr
     odoo_admin_api_key: SecretStr | None = None
     storage_dir: Path = Path("storage/invoices")
+    max_invoice_bytes: int = 10 * 1024 * 1024
 
 
 @lru_cache
