@@ -174,3 +174,11 @@ def sync_gl_accounts(odoo: OdooClient, session: Session) -> int:
     session.flush()
     logger.info("Synced %s GL accounts", len(odoo_accounts))
     return len(odoo_accounts)
+
+
+def sync_all(odoo: OdooClient, session: Session) -> dict[str, int]:
+    return {
+        "vendors": sync_vendors(odoo, session),
+        "purchase_orders": sync_purchase_orders(odoo, session),
+        "gl_accounts": sync_gl_accounts(odoo, session),
+    }
