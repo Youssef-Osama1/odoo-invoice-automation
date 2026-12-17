@@ -8,11 +8,21 @@ from app.models import Invoice
 from app.models.enums import InvoiceSource, InvoiceStatus
 from app.schemas.extraction import InvoiceCorrection
 from app.schemas.invoice import (
+    ApproveRequest,
     AuditEntryRead,
     InvoiceDetail,
     InvoicePage,
     InvoiceRead,
     InvoiceSummary,
+    RejectRequest,
+)
+from app.services.approvals import (
+    ApprovalBlocked,
+    ApprovalRules,
+    NotAllowed,
+    ReasonRequired,
+    approve_invoice,
+    reject_invoice,
 )
 from app.services.audit import invoice_events
 from app.services.corrections import NotReviewable, correct_invoice
@@ -26,6 +36,14 @@ INTAKE_ERRORS = {
     EmptyFile: status.HTTP_422_UNPROCESSABLE_CONTENT,
     FileTooLarge: status.HTTP_413_CONTENT_TOO_LARGE,
     NotAPdf: status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+}
+
+
+DECISION_ERRORS = {
+    NotReviewable: status.HTTP_409_CONFLICT,
+    ApprovalBlocked: status.HTTP_409_CONFLICT,
+    NotAllowed: status.HTTP_403_FORBIDDEN,
+    ReasonRequired: status.HTTP_422_UNPROCESSABLE_CONTENT,
 }
 
 
@@ -143,5 +161,36 @@ def patch_invoice(
         correct_invoice(session, invoice, correction, user, Tolerances.from_settings(settings))
     except NotReviewable as error:
         raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error
+    session.commit()
+    return InvoiceDetail.model_validate(invoice)
+
+
+@router.post("/{invoice_id}/approve")
+def approve(
+    invoice_id: int,
+    body: ApproveRequest,
+    session: DbSession,
+    settings: AppSettings,
+    user: CurrentUser,
+) -> InvoiceDetail:
+    invoice = get_invoice_or_404(session, invoice_id, lock=True)
+    rules = ApprovalRules(manager_threshold=settings.manager_approval_threshold)
+    try:
+        approve_invoice(session, invoice, user, body.note, rules)
+    except tuple(DECISION_ERRORS) as error:
+        raise HTTPException(DECISION_ERRORS[type(error)], str(error)) from error
+    session.commit()
+    return InvoiceDetail.model_validate(invoice)
+
+
+@router.post("/{invoice_id}/reject")
+def reject(
+    invoice_id: int, body: RejectRequest, session: DbSession, user: CurrentUser
+) -> InvoiceDetail:
+    invoice = get_invoice_or_404(session, invoice_id, lock=True)
+    try:
+        reject_invoice(session, invoice, user, body.reason)
+    except tuple(DECISION_ERRORS) as error:
+        raise HTTPException(DECISION_ERRORS[type(error)], str(error)) from error
     session.commit()
     return InvoiceDetail.model_validate(invoice)

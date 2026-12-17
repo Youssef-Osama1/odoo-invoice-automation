@@ -2,9 +2,15 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
-from app.models.enums import AuditEvent, ExceptionType, InvoiceSource, InvoiceStatus
+from app.models.enums import (
+    ApprovalDecision,
+    AuditEvent,
+    ExceptionType,
+    InvoiceSource,
+    InvoiceStatus,
+)
 
 
 class InvoiceRead(BaseModel):
@@ -84,6 +90,30 @@ class PurchaseOrderRef(BaseModel):
     vendor_ref: str | None
 
 
+class UserRef(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str
+
+
+class ApprovalRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    decision: ApprovalDecision
+    user: UserRef
+    note: str | None
+    created_at: datetime
+
+
+class ApproveRequest(BaseModel):
+    note: str | None = Field(default=None, max_length=2000)
+
+
+class RejectRequest(BaseModel):
+    reason: str = Field(max_length=2000)
+
+
 class InvoiceDetail(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -109,16 +139,10 @@ class InvoiceDetail(BaseModel):
     iban: str | None
     lines: list[InvoiceLineRead]
     exceptions: list[ExceptionRead]
+    approval: ApprovalRead | None
     created_at: datetime
     extracted_at: datetime | None
     validated_at: datetime | None
-
-
-class UserRef(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: int
-    name: str
 
 
 class AuditEntryRead(BaseModel):

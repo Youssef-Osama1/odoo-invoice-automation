@@ -1,6 +1,6 @@
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import (
     Date,
@@ -20,6 +20,9 @@ from app.models.base import Base
 from app.models.enums import ExceptionType, InvoiceSource, InvoiceStatus
 from app.models.purchase_order import PoLine, PurchaseOrder
 from app.models.vendor import Vendor
+
+if TYPE_CHECKING:
+    from app.models.approval import Approval
 
 
 def stored_as_value(enum_class: type) -> Enum:
@@ -79,6 +82,7 @@ class Invoice(Base):
     )
     vendor: Mapped[Vendor | None] = relationship()
     purchase_order: Mapped[PurchaseOrder | None] = relationship()
+    approval: Mapped["Approval | None"] = relationship(viewonly=True)
 
 
 class InvoiceLine(Base):

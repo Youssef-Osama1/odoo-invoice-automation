@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     extraction_model: str = "openai/gpt-oss-120b"
     price_tolerance_percent: Decimal = Decimal("2")
     amount_tolerance: Decimal = Decimal("0.05")
+    manager_approval_threshold: Decimal = Decimal("20000")
     jwt_secret: SecretStr = Field(min_length=32)
     access_token_minutes: int = 480
 
