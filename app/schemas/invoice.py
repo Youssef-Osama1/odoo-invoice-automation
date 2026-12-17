@@ -98,6 +98,14 @@ class GlAccountRef(BaseModel):
     name: str
 
 
+class GlAccountRead(GlAccountRef):
+    account_type: str
+
+
+class GlAccountChoice(BaseModel):
+    gl_account_id: int | None
+
+
 class UserRef(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

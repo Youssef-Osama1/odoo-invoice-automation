@@ -47,6 +47,7 @@ class AuditEvent(StrEnum):
     VALIDATED = "validated"
     FAILED = "failed"
     CORRECTED = "corrected"
+    GL_ACCOUNT_SET = "gl_account_set"
     APPROVED = "approved"
     REJECTED = "rejected"
     POSTED = "posted"

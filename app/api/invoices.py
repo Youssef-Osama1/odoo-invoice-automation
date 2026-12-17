@@ -10,6 +10,7 @@ from app.schemas.extraction import InvoiceCorrection
 from app.schemas.invoice import (
     ApproveRequest,
     AuditEntryRead,
+    GlAccountChoice,
     InvoiceDetail,
     InvoicePage,
     InvoiceRead,
@@ -26,6 +27,7 @@ from app.services.approvals import (
 )
 from app.services.audit import invoice_events
 from app.services.corrections import NotReviewable, correct_invoice
+from app.services.gl_accounts import UnknownGlAccount, set_gl_account
 from app.services.intake import EmptyFile, FileTooLarge, NotAPdf, receive_invoice
 from app.services.invoice_queries import list_invoices
 from app.services.validation.findings import Tolerances
@@ -161,6 +163,21 @@ def patch_invoice(
         correct_invoice(session, invoice, correction, user, Tolerances.from_settings(settings))
     except NotReviewable as error:
         raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error
+    session.commit()
+    return InvoiceDetail.model_validate(invoice)
+
+
+@router.put("/{invoice_id}/gl-account")
+def put_gl_account(
+    invoice_id: int, body: GlAccountChoice, session: DbSession, user: CurrentUser
+) -> InvoiceDetail:
+    invoice = get_invoice_or_404(session, invoice_id, lock=True)
+    try:
+        set_gl_account(session, invoice, body.gl_account_id, user)
+    except NotReviewable as error:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error
+    except UnknownGlAccount as error:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)) from error
     session.commit()
     return InvoiceDetail.model_validate(invoice)
 

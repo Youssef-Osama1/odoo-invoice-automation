@@ -40,6 +40,7 @@ def test_audit_event_values():
         "validated",
         "failed",
         "corrected",
+        "gl_account_set",
         "approved",
         "rejected",
         "posted",
