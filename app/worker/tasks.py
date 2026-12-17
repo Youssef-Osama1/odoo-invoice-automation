@@ -11,6 +11,7 @@ from app.ai.models import groq_model
 from app.ai.reader import UnreadableInvoice, build_converter, pdf_to_markdown
 from app.core.config import get_settings
 from app.core.database import SessionLocal
+from app.core.tracing import setup_tracing
 from app.models import Invoice
 from app.models.enums import AuditEvent, InvoiceStatus
 from app.schemas.extraction import InvoiceExtraction
@@ -119,6 +120,7 @@ def handle_invoice(session: Session, pipeline: Pipeline, invoice_id: int) -> Inv
 @lru_cache
 def get_pipeline() -> Pipeline:
     settings = get_settings()
+    setup_tracing(settings)
     converter = build_converter()
     agent = build_extractor(groq_model(settings, settings.extraction_model))
     return Pipeline(

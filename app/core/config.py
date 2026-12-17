@@ -33,6 +33,10 @@ class Settings(BaseSettings):
     manager_approval_threshold: Decimal = Decimal("20000")
     jwt_secret: SecretStr = Field(min_length=32)
     access_token_minutes: int = 480
+    langfuse_public_key: str | None = None
+    langfuse_secret_key: SecretStr | None = None
+    langfuse_base_url: str = "https://cloud.langfuse.com"
+    environment: str = "development"
 
 
 @lru_cache
