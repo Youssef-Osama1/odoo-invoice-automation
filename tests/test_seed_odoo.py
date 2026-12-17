@@ -10,9 +10,11 @@ from app.core.config import Settings
 from scripts import seed_odoo
 from scripts.seed_odoo import (
     COMPANY_NAME,
+    PRODUCTS,
     VENDORS,
     find_country_id,
     seed_company,
+    seed_products,
     seed_vendors,
 )
 
@@ -25,7 +27,8 @@ class FakeOdoo:
         self.fail_write = fail_write
         self.calls: list[tuple[str, dict]] = []
         self.partners: list[dict] = []
-        self.next_partner_id = 100
+        self.products: list[dict] = []
+        self.next_id = 100
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path.removeprefix("/json/2/")
@@ -40,21 +43,23 @@ class FakeOdoo:
         if path == "res.country/search_read":
             code = body["domain"][0][2]
             return httpx.Response(200, json=[{"id": EGYPT_ID}] if code == "EG" else [])
-        if path == "res.partner/search_read":
-            vat = body["domain"][0][2]
-            found = [{"id": p["id"]} for p in self.partners if p["vat"] == vat]
+        model, method = path.split("/")
+        store = {"res.partner": self.partners, "product.template": self.products}.get(model)
+        if store is not None and method == "search_read":
+            field, _, value = body["domain"][0]
+            found = [{"id": r["id"]} for r in store if r[field] == value]
             return httpx.Response(200, json=found[: body.get("limit")])
-        if path == "res.partner/create":
+        if store is not None and method == "create":
             ids = []
             for vals in body["vals_list"]:
-                self.partners.append({**vals, "id": self.next_partner_id})
-                ids.append(self.next_partner_id)
-                self.next_partner_id += 1
+                store.append({**vals, "id": self.next_id})
+                ids.append(self.next_id)
+                self.next_id += 1
             return httpx.Response(200, json=ids)
         return httpx.Response(404, json={"message": f"unexpected {path}"})
 
-    def creates(self) -> list[dict]:
-        return [body for path, body in self.calls if path == "res.partner/create"]
+    def creates(self, model: str = "res.partner") -> list[dict]:
+        return [body for path, body in self.calls if path == f"{model}/create"]
 
     def client(self) -> OdooClient:
         transport = httpx.MockTransport(self.handler)
@@ -270,3 +275,96 @@ def test_main_seeds_vendors_with_egypt(patched_main):
     created = [body["vals_list"][0] for body in fake.creates()]
     assert len(created) == len(VENDORS)
     assert all(vals["country_id"] == EGYPT_ID for vals in created)
+
+
+def test_products_have_unique_codes_and_positive_costs():
+    codes = [p["default_code"] for p in PRODUCTS]
+
+    assert len(PRODUCTS) == 6
+    assert len(set(codes)) == len(codes)
+    assert all(p["standard_price"] > 0 for p in PRODUCTS)
+
+
+def test_seed_products_creates_storable_goods_billed_on_received_quantities():
+    fake = FakeOdoo()
+
+    seed_products(fake.client())
+
+    created = [body["vals_list"][0] for body in fake.creates("product.template")]
+    for vals, product in zip(created, PRODUCTS, strict=True):
+        assert vals == {
+            **product,
+            "type": "consu",
+            "is_storable": True,
+            "purchase_method": "receive",
+        }
+
+
+def test_seed_products_does_not_set_taxes():
+    fake = FakeOdoo()
+
+    seed_products(fake.client())
+
+    created = [body["vals_list"][0] for body in fake.creates("product.template")]
+    assert all("supplier_taxes_id" not in vals for vals in created)
+
+
+def test_seed_products_looks_up_each_product_by_code():
+    fake = FakeOdoo()
+
+    seed_products(fake.client())
+
+    searched = [b["domain"] for path, b in fake.calls if path == "product.template/search_read"]
+    assert searched == [[["default_code", "=", p["default_code"]]] for p in PRODUCTS]
+
+
+def test_seed_products_returns_code_to_id_map():
+    fake = FakeOdoo()
+
+    product_ids = seed_products(fake.client())
+
+    assert list(product_ids) == [p["default_code"] for p in PRODUCTS]
+    assert sorted(product_ids.values()) == [p["id"] for p in fake.products]
+
+
+def test_seed_products_is_safe_to_run_twice():
+    fake = FakeOdoo()
+    client = fake.client()
+
+    first = seed_products(client)
+    second = seed_products(client)
+
+    assert len(fake.creates("product.template")) == len(PRODUCTS)
+    assert second == first
+
+
+def test_seed_products_skips_existing_and_creates_missing():
+    fake = FakeOdoo()
+    existing = PRODUCTS[0]
+    fake.products.append({**existing, "id": 9})
+
+    product_ids = seed_products(fake.client())
+
+    assert product_ids[existing["default_code"]] == 9
+    created_codes = [b["vals_list"][0]["default_code"] for b in fake.creates("product.template")]
+    assert existing["default_code"] not in created_codes
+    assert len(created_codes) == len(PRODUCTS) - 1
+
+
+def test_seed_products_logs_only_created_products(caplog):
+    fake = FakeOdoo()
+    fake.products.append({**PRODUCTS[0], "id": 9})
+
+    with caplog.at_level(logging.INFO, logger="scripts.seed_odoo"):
+        seed_products(fake.client())
+
+    assert f"Product {PRODUCTS[0]['default_code']} created" not in caplog.text
+    assert f"Product {PRODUCTS[1]['default_code']} created" in caplog.text
+
+
+def test_main_seeds_products(patched_main):
+    run, _, fake = patched_main
+
+    run("admin-key")
+
+    assert len(fake.creates("product.template")) == len(PRODUCTS)

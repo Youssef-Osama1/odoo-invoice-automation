@@ -42,3 +42,13 @@ def test_setup_logging_format_has_time_level_and_logger_name(monkeypatch, basic_
     assert "%(asctime)s" in log_format
     assert "%(levelname)s" in log_format
     assert "%(name)s" in log_format
+
+
+def test_setup_logging_quiets_httpx_request_logs(monkeypatch, basic_config_calls):
+    monkeypatch.setattr(app_logging, "get_settings", lambda: make_settings("DEBUG"))
+    httpx_logger = logging.getLogger("httpx")
+    monkeypatch.setattr(httpx_logger, "level", logging.NOTSET)
+
+    app_logging.setup_logging()
+
+    assert httpx_logger.level == logging.WARNING

@@ -15,6 +15,15 @@ VENDORS = [
     {"name": "VEGA", "vat": "000100606"},
 ]
 
+PRODUCTS = [
+    {"default_code": "TEE-OVS", "name": "Oversized T-Shirt", "standard_price": 350},
+    {"default_code": "HOOD-BSC", "name": "Basic Hoodie", "standard_price": 750},
+    {"default_code": "PANT-CRG", "name": "Cargo Pants", "standard_price": 650},
+    {"default_code": "CAP-BSB", "name": "Baseball Cap", "standard_price": 250},
+    {"default_code": "BAG-TOT", "name": "Canvas Tote Bag", "standard_price": 300},
+    {"default_code": "SOCK-3PK", "name": "Socks 3-Pack", "standard_price": 120},
+]
+
 logger = logging.getLogger(__name__)
 
 
@@ -43,6 +52,21 @@ def seed_vendors(odoo: OdooClient, country_id: int) -> dict[str, int]:
     return vendor_ids
 
 
+def seed_products(odoo: OdooClient) -> dict[str, int]:
+    product_ids: dict[str, int] = {}
+    for product in PRODUCTS:
+        code = product["default_code"]
+        found = odoo.search_read("product.template", [("default_code", "=", code)], ["id"], limit=1)
+        if found:
+            product_ids[code] = found[0]["id"]
+            continue
+        vals = {**product, "type": "consu", "is_storable": True, "purchase_method": "receive"}
+        created = odoo.call("product.template", "create", vals_list=[vals])
+        product_ids[code] = created[0]
+        logger.info("Product %s created with id %s", code, created[0])
+    return product_ids
+
+
 def main() -> None:
     setup_logging()
     admin_key = get_settings().odoo_admin_api_key
@@ -52,6 +76,7 @@ def main() -> None:
     seed_company(odoo)
     egypt_id = find_country_id(odoo, "EG")
     seed_vendors(odoo, egypt_id)
+    seed_products(odoo)
 
 
 if __name__ == "__main__":
