@@ -12,6 +12,7 @@ REQUIRED_ENV = {
     "ODOO_URL": "http://odoo.example:8069",
     "ODOO_DB": "company",
     "ODOO_API_KEY": "odoo-key",
+    "JWT_SECRET": "x" * 40,
 }
 
 
@@ -69,7 +70,9 @@ def test_reads_database_urls():
     assert settings.test_database_url == REQUIRED_ENV["TEST_DATABASE_URL"]
 
 
-@pytest.mark.parametrize("missing", ["DATABASE_URL", "ODOO_URL", "ODOO_DB", "ODOO_API_KEY"])
+@pytest.mark.parametrize(
+    "missing", ["DATABASE_URL", "ODOO_URL", "ODOO_DB", "ODOO_API_KEY", "JWT_SECRET"]
+)
 def test_missing_required_setting_fails_fast(monkeypatch, missing):
     monkeypatch.delenv(missing)
 
@@ -192,3 +195,13 @@ def test_validation_tolerances_have_defaults():
 
     assert settings.price_tolerance_percent == Decimal("2")
     assert settings.amount_tolerance == Decimal("0.05")
+
+
+def test_jwt_secret_is_hidden_and_must_be_long(monkeypatch):
+    settings = Settings(_env_file=None)
+
+    assert "x" * 40 not in repr(settings)
+    assert settings.access_token_minutes == 480
+    monkeypatch.setenv("JWT_SECRET", "short")
+    with pytest.raises(ValidationError, match="jwt_secret"):
+        Settings(_env_file=None)

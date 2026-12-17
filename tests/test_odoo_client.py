@@ -118,6 +118,7 @@ def odoo_settings(monkeypatch) -> Settings:
         odoo_url="http://odoo.example:8069",
         odoo_db="company",
         odoo_api_key="secret-key",
+        jwt_secret="j" * 40,
     )
     monkeypatch.setattr(odoo_module, "get_settings", lambda: settings)
     return settings

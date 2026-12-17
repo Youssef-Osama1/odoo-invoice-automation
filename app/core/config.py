@@ -2,7 +2,7 @@ from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -30,6 +30,8 @@ class Settings(BaseSettings):
     extraction_model: str = "openai/gpt-oss-120b"
     price_tolerance_percent: Decimal = Decimal("2")
     amount_tolerance: Decimal = Decimal("0.05")
+    jwt_secret: SecretStr = Field(min_length=32)
+    access_token_minutes: int = 480
 
 
 @lru_cache

@@ -1,6 +1,6 @@
 from fastapi import APIRouter, HTTPException, Response, UploadFile, status
 
-from app.api.deps import AppSettings, DbSession, Enqueue, Storage
+from app.api.deps import AppSettings, CurrentUser, DbSession, Enqueue, Storage
 from app.models.enums import InvoiceSource
 from app.schemas.invoice import InvoiceRead
 from app.services.intake import EmptyFile, FileTooLarge, NotAPdf, receive_invoice
@@ -32,6 +32,7 @@ def upload_invoice(
     storage: Storage,
     settings: AppSettings,
     enqueue: Enqueue,
+    user: CurrentUser,
 ) -> InvoiceRead:
     data = file.file.read(settings.max_invoice_bytes + 1)
     try:

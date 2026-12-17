@@ -220,6 +220,7 @@ def make_settings(admin_key: str | None) -> Settings:
         odoo_db="company",
         odoo_api_key="bot-key",
         odoo_admin_api_key=admin_key,
+        jwt_secret="j" * 40,
     )
 
 

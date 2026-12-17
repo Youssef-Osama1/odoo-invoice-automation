@@ -14,6 +14,7 @@ def make_settings(log_level: str) -> Settings:
         odoo_url="http://odoo.example:8069",
         odoo_db="company",
         odoo_api_key="odoo-key",
+        jwt_secret="j" * 40,
     )
 
 

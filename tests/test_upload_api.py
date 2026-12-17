@@ -4,13 +4,14 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from app.api.deps import get_enqueue, get_storage
+from app.api.deps import get_current_user, get_enqueue, get_storage
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.main import create_app
 from app.models import Invoice
-from app.models.enums import InvoiceSource, InvoiceStatus
+from app.models.enums import InvoiceSource, InvoiceStatus, UserRole
 from app.services.storage import FileStorage, file_hash
+from app.services.users import create_user
 
 PDF = b"%PDF-1.7\nKYMA invoice 3001\n%%EOF"
 MAX_BYTES = 1024
@@ -36,6 +37,8 @@ def client(db_session, storage, queued) -> Iterator[TestClient]:
     app.dependency_overrides[get_enqueue] = lambda: (
         lambda invoice_id: queued.append(invoice_id) or True
     )
+    clerk = create_user(db_session, "clerk@genzs.example", "Mona", "password1", UserRole.CLERK)
+    app.dependency_overrides[get_current_user] = lambda: clerk
     with TestClient(app) as test_client:
         yield test_client
 
@@ -156,8 +159,19 @@ def test_upload_succeeds_when_the_queue_is_down(db_session, storage):
     app.dependency_overrides[get_db] = lambda: db_session
     app.dependency_overrides[get_storage] = lambda: storage
     app.dependency_overrides[get_enqueue] = lambda: lambda invoice_id: False
+    app.dependency_overrides[get_current_user] = lambda: None
     with TestClient(app) as test_client:
         response = upload(test_client)
 
     assert response.status_code == 201
     assert all_invoices(db_session)[0].status is InvoiceStatus.RECEIVED
+
+
+def test_upload_needs_a_login(client, db_session):
+    del client.app.dependency_overrides[get_current_user]
+
+    response = upload(client)
+
+    assert response.status_code == 401
+    assert response.headers["www-authenticate"] == "Bearer"
+    assert all_invoices(db_session) == []
