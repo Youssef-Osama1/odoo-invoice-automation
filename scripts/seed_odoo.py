@@ -3,10 +3,11 @@ import logging
 from app.clients.odoo import OdooClient, build_odoo_client
 from app.core.config import get_settings
 from app.core.logging import setup_logging
+from app.services.odoo_sync import SERVICE_VENDOR_TAG
 
 COMPANY_NAME = "GenZ's"
 
-SERVICE_TAG = "Service Vendor"
+SERVICE_TAG = SERVICE_VENDOR_TAG
 
 VENDORS = [
     {"name": "YONYO", "vat": "000100101", "iban": "EG050000000000000000000100101"},
