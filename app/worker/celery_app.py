@@ -3,7 +3,9 @@ from celery import Celery
 from app.core.config import get_settings
 
 celery_app = Celery(
-    "invoice_automation", broker=get_settings().redis_url, include=["app.worker.tasks"]
+    "invoice_automation",
+    broker=get_settings().redis_url,
+    include=["app.worker.tasks", "app.worker.posting"],
 )
 celery_app.conf.update(
     task_serializer="json",

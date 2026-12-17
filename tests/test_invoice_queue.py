@@ -7,9 +7,11 @@ from app.models import Invoice
 from app.models.enums import InvoiceSource, InvoiceStatus
 from app.services.invoice_queue import (
     claim_invoice,
+    claim_posting,
     fail_exhausted_invoices,
     fail_invoice,
     release_for_retry,
+    release_posting_for_retry,
     release_stuck_invoices,
 )
 
@@ -231,3 +233,41 @@ def test_release_for_retry_ignores_finished_invoices(db_session):
 
     assert release_for_retry(db_session, invoice_id, "late") is False
     assert reload(db_session, invoice_id).status is InvoiceStatus.POSTED
+
+
+def test_claim_posting_moves_approved_to_posting_and_counts(db_session):
+    invoice_id = add_invoice(db_session, InvoiceStatus.APPROVED)
+
+    invoice = claim_posting(db_session, invoice_id)
+
+    assert invoice.status is InvoiceStatus.POSTING
+    assert invoice.post_attempts == 1
+    assert claim_posting(db_session, invoice_id) is None
+
+
+@pytest.mark.parametrize(
+    "status", [InvoiceStatus.PENDING_APPROVAL, InvoiceStatus.POSTED, InvoiceStatus.FAILED]
+)
+def test_only_approved_invoices_are_claimed_for_posting(db_session, status):
+    assert claim_posting(db_session, add_invoice(db_session, status)) is None
+
+
+def test_release_posting_goes_back_to_approved_with_the_error(db_session):
+    invoice_id = add_invoice(db_session, InvoiceStatus.POSTING)
+
+    assert release_posting_for_retry(db_session, invoice_id, "Odoo is down") is True
+
+    invoice = db_session.get(Invoice, invoice_id)
+    assert invoice.status is InvoiceStatus.APPROVED
+    assert invoice.error == "Odoo is down"
+    assert release_posting_for_retry(db_session, invoice_id, "again") is False
+
+
+def test_fail_invoice_from_posting_only_when_asked(db_session):
+    invoice_id = add_invoice(db_session, InvoiceStatus.POSTING)
+
+    fail_invoice(db_session, invoice_id, "nope")
+    assert db_session.get(Invoice, invoice_id).status is InvoiceStatus.POSTING
+
+    fail_invoice(db_session, invoice_id, "blocked", (InvoiceStatus.POSTING,))
+    assert db_session.get(Invoice, invoice_id).status is InvoiceStatus.FAILED

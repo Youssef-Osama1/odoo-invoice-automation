@@ -215,17 +215,23 @@ def test_one_decision_per_invoice_in_the_database(db_session, order, clerk):
 
 
 @pytest.fixture
-def client(db_session, tmp_path):
-    with api_client(db_session, FileStorage(tmp_path), []) as client:
+def posts():
+    return []
+
+
+@pytest.fixture
+def client(db_session, tmp_path, posts):
+    with api_client(db_session, FileStorage(tmp_path), [], posts) as client:
         yield client
 
 
-def test_approve_endpoint(client, db_session, order, clerk):
+def test_approve_endpoint(client, db_session, order, clerk, posts):
     invoice = small(db_session)
 
     response = client.as_user(clerk).post(f"/api/invoices/{invoice.id}/approve", json={})
 
     assert response.status_code == 200
+    assert posts == [invoice.id]
     body = response.json()
     assert body["status"] == "approved"
     assert body["approval"]["decision"] == "approved"
@@ -241,17 +247,20 @@ def test_approve_endpoint(client, db_session, order, clerk):
         ({}, "clerk", 403),
     ],
 )
-def test_approve_endpoint_errors(client, db_session, order, clerk, manager, overrides, user, code):
+def test_approve_endpoint_errors(
+    client, db_session, order, clerk, manager, posts, overrides, user, code
+):
     invoice = validated(db_session, **overrides)
     actor = clerk if user == "clerk" else manager
 
     response = client.as_user(actor).post(f"/api/invoices/{invoice.id}/approve", json={})
 
     assert response.status_code == code
+    assert posts == []
     assert db_session.get(type(invoice), invoice.id).status is not InvoiceStatus.APPROVED
 
 
-def test_reject_endpoint(client, db_session, order, clerk):
+def test_reject_endpoint(client, db_session, order, clerk, posts):
     invoice = small(db_session)
 
     response = client.as_user(clerk).post(
@@ -261,6 +270,7 @@ def test_reject_endpoint(client, db_session, order, clerk):
     assert response.status_code == 200
     assert response.json()["status"] == "rejected"
     assert response.json()["approval"]["note"] == "Duplicate paper copy"
+    assert posts == []
 
 
 def test_reject_endpoint_needs_a_reason(client, db_session, order, clerk):

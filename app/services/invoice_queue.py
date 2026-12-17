@@ -22,10 +22,15 @@ def claim_invoice(session: Session, invoice_id: int) -> Invoice | None:
     return invoice
 
 
-def fail_invoice(session: Session, invoice_id: int, error: str) -> None:
+def fail_invoice(
+    session: Session,
+    invoice_id: int,
+    error: str,
+    from_statuses: tuple[InvoiceStatus, ...] = WORKING_STATUSES,
+) -> None:
     statement = (
         update(Invoice)
-        .where(Invoice.id == invoice_id, Invoice.status.in_(WORKING_STATUSES))
+        .where(Invoice.id == invoice_id, Invoice.status.in_(from_statuses))
         .values(status=InvoiceStatus.FAILED, error=error)
         .returning(Invoice.id)
     )
@@ -76,6 +81,30 @@ def release_for_retry(session: Session, invoice_id: int, error: str) -> bool:
         update(Invoice)
         .where(Invoice.id == invoice_id, Invoice.status.in_(WORKING_STATUSES))
         .values(status=InvoiceStatus.RECEIVED, error=error)
+        .returning(Invoice.id)
+    )
+    released = session.scalar(statement) is not None
+    session.commit()
+    return released
+
+
+def claim_posting(session: Session, invoice_id: int) -> Invoice | None:
+    statement = (
+        update(Invoice)
+        .where(Invoice.id == invoice_id, Invoice.status == InvoiceStatus.APPROVED)
+        .values(status=InvoiceStatus.POSTING, post_attempts=Invoice.post_attempts + 1, error=None)
+        .returning(Invoice)
+    )
+    invoice = session.scalar(statement)
+    session.commit()
+    return invoice
+
+
+def release_posting_for_retry(session: Session, invoice_id: int, error: str) -> bool:
+    statement = (
+        update(Invoice)
+        .where(Invoice.id == invoice_id, Invoice.status == InvoiceStatus.POSTING)
+        .values(status=InvoiceStatus.APPROVED, error=error)
         .returning(Invoice.id)
     )
     released = session.scalar(statement) is not None

@@ -11,7 +11,7 @@ from app.core.security import read_access_token
 from app.models import User
 from app.models.enums import UserRole
 from app.services.storage import FileStorage
-from app.worker.enqueue import enqueue_invoice
+from app.worker.enqueue import enqueue_invoice, enqueue_posting
 
 bearer = HTTPBearer(auto_error=False)
 
@@ -24,10 +24,15 @@ def get_enqueue() -> Callable[[int], bool]:
     return enqueue_invoice
 
 
+def get_enqueue_posting() -> Callable[[int], bool]:
+    return enqueue_posting
+
+
 DbSession = Annotated[Session, Depends(get_db)]
 AppSettings = Annotated[Settings, Depends(get_settings)]
 Storage = Annotated[FileStorage, Depends(get_storage)]
 Enqueue = Annotated[Callable[[int], bool], Depends(get_enqueue)]
+EnqueuePosting = Annotated[Callable[[int], bool], Depends(get_enqueue_posting)]
 
 
 def unauthorized(detail: str) -> HTTPException:

@@ -3,7 +3,14 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Query, Response, UploadFile, status
 from fastapi.responses import FileResponse
 
-from app.api.deps import AppSettings, CurrentUser, DbSession, Enqueue, Storage
+from app.api.deps import (
+    AppSettings,
+    CurrentUser,
+    DbSession,
+    Enqueue,
+    EnqueuePosting,
+    Storage,
+)
 from app.models import Invoice
 from app.models.enums import InvoiceSource, InvoiceStatus
 from app.schemas.extraction import InvoiceCorrection
@@ -188,6 +195,7 @@ def approve(
     body: ApproveRequest,
     session: DbSession,
     settings: AppSettings,
+    enqueue_posting: EnqueuePosting,
     user: CurrentUser,
 ) -> InvoiceDetail:
     invoice = get_invoice_or_404(session, invoice_id, lock=True)
@@ -197,6 +205,7 @@ def approve(
     except tuple(DECISION_ERRORS) as error:
         raise HTTPException(DECISION_ERRORS[type(error)], str(error)) from error
     session.commit()
+    enqueue_posting(invoice.id)
     return InvoiceDetail.model_validate(invoice)
 
 

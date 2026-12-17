@@ -3,7 +3,13 @@ from contextlib import contextmanager
 
 from fastapi.testclient import TestClient
 
-from app.api.deps import get_current_user, get_enqueue, get_storage, unauthorized
+from app.api.deps import (
+    get_current_user,
+    get_enqueue,
+    get_enqueue_posting,
+    get_storage,
+    unauthorized,
+)
 from app.core.database import get_db
 from app.main import create_app
 from app.models import User
@@ -24,12 +30,18 @@ class ApiClient:
 
 
 @contextmanager
-def api_client(db_session, storage: FileStorage, queued: list[int]) -> Iterator[ApiClient]:
+def api_client(
+    db_session, storage: FileStorage, queued: list[int], posts: list[int] | None = None
+) -> Iterator[ApiClient]:
+    posts = [] if posts is None else posts
     app = create_app()
     app.dependency_overrides[get_db] = lambda: db_session
     app.dependency_overrides[get_storage] = lambda: storage
     app.dependency_overrides[get_enqueue] = lambda: (
         lambda invoice_id: queued.append(invoice_id) or True
+    )
+    app.dependency_overrides[get_enqueue_posting] = lambda: (
+        lambda invoice_id: posts.append(invoice_id) or True
     )
     with TestClient(app) as test_client:
         wrapper = ApiClient(test_client)
