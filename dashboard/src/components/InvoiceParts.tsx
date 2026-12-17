@@ -14,11 +14,22 @@ export function Issues({ invoice }: { invoice: InvoiceDetail }) {
       </section>
     )
   }
+  const accepted = invoice.approval?.decision === 'approved'
+  const count = invoice.exceptions.length
   return (
-    <section className="rounded-lg border border-alarm/30 bg-surface p-5">
-      <h2 className="flex items-center gap-2 font-semibold text-alarm">
+    <section
+      className={cn(
+        'rounded-lg border bg-surface p-5',
+        accepted ? 'border-line' : 'border-alarm/30',
+      )}
+    >
+      <h2
+        className={cn('flex items-center gap-2 font-semibold', accepted ? 'text-ink' : 'text-alarm')}
+      >
         <AlertTriangle className="size-4" aria-hidden />
-        {invoice.exceptions.length} {invoice.exceptions.length === 1 ? 'issue' : 'issues'} found
+        {accepted
+          ? `${count} ${count === 1 ? 'issue' : 'issues'} accepted at approval`
+          : `${count} ${count === 1 ? 'issue' : 'issues'} found`}
       </h2>
       <ul className="mt-3 space-y-3">
         {invoice.exceptions.map((exception, index) => {
@@ -30,7 +41,7 @@ export function Issues({ invoice }: { invoice: InvoiceDetail }) {
                 {exception.line_position !== null && (
                   <span className="font-normal text-muted"> on line {exception.line_position}</span>
                 )}
-                {blocking && (
+                {blocking && !accepted && (
                   <span className="ml-2 rounded-full bg-alarm-soft px-2 py-0.5 text-xs text-alarm">
                     Fix before approving
                   </span>

@@ -1,14 +1,18 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeft } from 'lucide-react'
+import { ArrowLeft, PenLine } from 'lucide-react'
+import { useState } from 'react'
 import { Link, useParams } from 'react-router'
 
 import { AuditTrail } from '@/components/AuditTrail'
+import { CorrectionForm } from '@/components/CorrectionForm'
 import { Fields, Issues, Lines } from '@/components/InvoiceParts'
 import { PdfViewer } from '@/components/PdfViewer'
 import { QueryState } from '@/components/PageParts'
+import { Decision, GlAccountPicker, PostAgain } from '@/components/ReviewActions'
 import { StatusBadge } from '@/components/StatusBadge'
+import { Button } from '@/components/ui/button'
 import { api } from '@/lib/api'
-import { workingStatuses } from '@/lib/labels'
+import { reviewableStatuses, workingStatuses } from '@/lib/labels'
 import { formatDate, formatMoney } from '@/lib/utils'
 import type { InvoiceDetail as Invoice } from '@/types'
 
@@ -65,6 +69,8 @@ export function InvoiceDetail() {
       query.state.data && workingStatuses.includes(query.state.data.status) ? 3_000 : false,
   })
   const data = invoice.data
+  const [editing, setEditing] = useState(false)
+  const canEdit = data !== undefined && reviewableStatuses.includes(data.status)
 
   return (
     <div className="mx-auto max-w-[96rem]">
@@ -104,14 +110,35 @@ export function InvoiceDetail() {
               <div className="min-w-0 space-y-6">
                 <StatusNote invoice={data} />
                 <Issues invoice={data} />
+                <PostAgain invoice={data} />
                 <section className="rounded-lg border border-line bg-surface p-5">
-                  <h2 className="font-semibold">What the AI read</h2>
-                  <div className="mt-4">
-                    <Fields invoice={data} />
+                  <div className="flex items-center justify-between gap-3">
+                    <h2 className="font-semibold">
+                      {editing ? 'Correct the fields' : 'What the AI read'}
+                    </h2>
+                    {canEdit && !editing && (
+                      <Button variant="outline" size="sm" onClick={() => setEditing(true)}>
+                        <PenLine aria-hidden />
+                        Correct
+                      </Button>
+                    )}
                   </div>
-                  <h3 className="mt-6 mb-3 text-sm font-semibold text-muted">Lines</h3>
-                  <Lines invoice={data} />
+                  {editing && canEdit ? (
+                    <div className="mt-4">
+                      <CorrectionForm invoice={data} onClose={() => setEditing(false)} />
+                    </div>
+                  ) : (
+                    <>
+                      <div className="mt-4">
+                        <Fields invoice={data} />
+                      </div>
+                      <h3 className="mt-6 mb-3 text-sm font-semibold text-muted">Lines</h3>
+                      <Lines invoice={data} />
+                    </>
+                  )}
                 </section>
+                <GlAccountPicker invoice={data} />
+                {!editing && <Decision key={data.status} invoice={data} />}
                 <AuditTrail invoiceId={data.id} version={data.status} />
               </div>
             </div>

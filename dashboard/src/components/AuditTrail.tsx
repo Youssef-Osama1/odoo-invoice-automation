@@ -31,7 +31,9 @@ function details(entry: AuditEntry): string[] {
     case 'corrected':
       return ((data.changes as { field: string; old: unknown; new: unknown }[]) ?? []).map(
         (change) =>
-          `${fieldLabels[change.field] ?? change.field}: ${show(change.old)} → ${show(change.new)}`,
+          change.field === 'lines'
+            ? `Lines edited, ${show(change.new)} now`
+            : `${fieldLabels[change.field] ?? change.field}: ${show(change.old)} → ${show(change.new)}`,
       )
     case 'gl_account_set':
       return [`${show(data.old)} → ${show(data.new)}`]
