@@ -14,6 +14,9 @@ class OdooClient:
     def __init__(self, http: httpx.Client) -> None:
         self._http = http
 
+    def close(self) -> None:
+        self._http.close()
+
     def call(self, model: str, method: str, **params: Any) -> Any:
         response = self._http.post(f"/json/2/{model}/{method}", json=params)
         if response.is_error:
