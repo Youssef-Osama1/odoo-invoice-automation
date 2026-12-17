@@ -111,6 +111,11 @@ def test_detail_shows_fields_lines_po_and_exceptions(client, validated, order):
     ]
     assert "markdown" not in body
     assert "file_path" not in body
+    assert body["gl_account"] is None
+    assert body["post_attempts"] == 0
+    assert body["odoo_bill_id"] is None
+    assert body["odoo_bill_name"] is None
+    assert body["posted_at"] is None
 
 
 def test_unknown_invoice_is_404(client):

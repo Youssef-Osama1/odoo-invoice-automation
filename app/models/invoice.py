@@ -18,6 +18,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base
 from app.models.enums import ExceptionType, InvoiceSource, InvoiceStatus
+from app.models.gl_account import GlAccount
 from app.models.purchase_order import PoLine, PurchaseOrder
 from app.models.vendor import Vendor
 
@@ -69,6 +70,13 @@ class Invoice(Base):
         ForeignKey("purchase_orders.id", ondelete="SET NULL"), index=True
     )
     validated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    gl_account_id: Mapped[int | None] = mapped_column(
+        ForeignKey("gl_accounts.id", ondelete="SET NULL")
+    )
+    post_attempts: Mapped[int] = mapped_column(default=0, server_default="0")
+    odoo_bill_id: Mapped[int | None] = mapped_column(unique=True)
+    odoo_bill_name: Mapped[str | None] = mapped_column(String(64))
+    posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
@@ -82,6 +90,7 @@ class Invoice(Base):
     )
     vendor: Mapped[Vendor | None] = relationship()
     purchase_order: Mapped[PurchaseOrder | None] = relationship()
+    gl_account: Mapped[GlAccount | None] = relationship()
     approval: Mapped["Approval | None"] = relationship(viewonly=True)
 
 

@@ -90,6 +90,14 @@ class PurchaseOrderRef(BaseModel):
     vendor_ref: str | None
 
 
+class GlAccountRef(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    code: str
+    name: str
+
+
 class UserRef(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -140,9 +148,14 @@ class InvoiceDetail(BaseModel):
     lines: list[InvoiceLineRead]
     exceptions: list[ExceptionRead]
     approval: ApprovalRead | None
+    gl_account: GlAccountRef | None
+    post_attempts: int
+    odoo_bill_id: int | None
+    odoo_bill_name: str | None
     created_at: datetime
     extracted_at: datetime | None
     validated_at: datetime | None
+    posted_at: datetime | None
 
 
 class AuditEntryRead(BaseModel):

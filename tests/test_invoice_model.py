@@ -2,7 +2,7 @@ import pytest
 from sqlalchemy import inspect, text
 from sqlalchemy.exc import IntegrityError
 
-from app.models import Invoice
+from app.models import GlAccount, Invoice
 from app.models.enums import InvoiceSource, InvoiceStatus
 
 
@@ -138,3 +138,35 @@ def test_existing_rows_get_zero_attempts_from_the_database(db_session):
     )
 
     assert db_session.execute(text("SELECT attempts FROM invoices")).scalar_one() == 0
+
+
+def test_a_new_invoice_has_no_bill_and_no_posting_attempts(db_session):
+    db_session.add(make_invoice())
+    db_session.flush()
+
+    invoice = db_session.query(Invoice).one()
+    assert invoice.post_attempts == 0
+    assert invoice.odoo_bill_id is None
+    assert invoice.odoo_bill_name is None
+    assert invoice.posted_at is None
+    assert invoice.gl_account is None
+
+
+def test_two_invoices_cannot_point_to_the_same_odoo_bill(db_session):
+    db_session.add(make_invoice(odoo_bill_id=41))
+    db_session.add(make_invoice(file_hash="b" * 64, file_path="b.pdf", odoo_bill_id=41))
+
+    with pytest.raises(IntegrityError):
+        db_session.flush()
+
+
+def test_deleting_a_gl_account_clears_it_from_invoices(db_session):
+    account = GlAccount(odoo_id=115, code="400100", name="Others", account_type="expense")
+    invoice = make_invoice(gl_account=account)
+    db_session.add(invoice)
+    db_session.flush()
+
+    db_session.execute(text("DELETE FROM gl_accounts"))
+    db_session.expire_all()
+
+    assert db_session.get(Invoice, invoice.id).gl_account_id is None
