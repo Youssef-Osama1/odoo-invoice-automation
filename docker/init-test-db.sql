@@ -1,1 +1,2 @@
 CREATE DATABASE invoice_automation_test;
+CREATE DATABASE invoice_automation_eval;

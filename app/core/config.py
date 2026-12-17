@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     database_url: str
     test_database_url: str | None = None
+    eval_database_url: str | None = None
     odoo_url: str
     odoo_db: str
     odoo_api_key: SecretStr
