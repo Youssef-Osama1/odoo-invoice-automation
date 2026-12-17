@@ -8,11 +8,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.clients.odoo import OdooClient
-from app.models import PoLine, PurchaseOrder, Vendor
+from app.models import GlAccount, PoLine, PurchaseOrder, Vendor
 from app.models.enums import MatchPolicy
 
 SERVICE_VENDOR_TAG = "Service Vendor"
 CONFIRMED_PO_STATES = ["purchase", "done"]
+EXPENSE_ACCOUNT_TYPES = ["expense", "expense_direct_cost"]
 PO_FIELDS = [
     "name",
     "partner_id",
@@ -155,3 +156,21 @@ def sync_purchase_orders(odoo: OdooClient, session: Session) -> int:
     session.flush()
     logger.info("Synced %s purchase orders", synced)
     return synced
+
+
+def sync_gl_accounts(odoo: OdooClient, session: Session) -> int:
+    odoo_accounts = odoo.search_read(
+        "account.account",
+        [("account_type", "in", EXPENSE_ACCOUNT_TYPES)],
+        ["code", "name", "account_type"],
+    )
+    existing = {account.odoo_id: account for account in session.scalars(select(GlAccount))}
+    for odoo_account in odoo_accounts:
+        account = existing.get(odoo_account["id"]) or GlAccount(odoo_id=odoo_account["id"])
+        account.code = odoo_account["code"]
+        account.name = odoo_account["name"]
+        account.account_type = odoo_account["account_type"]
+        session.add(account)
+    session.flush()
+    logger.info("Synced %s GL accounts", len(odoo_accounts))
+    return len(odoo_accounts)
