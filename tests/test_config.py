@@ -175,3 +175,12 @@ def test_max_invoice_pages_defaults_to_20(monkeypatch):
     monkeypatch.delenv("MAX_INVOICE_PAGES", raising=False)
 
     assert Settings(_env_file=None).max_invoice_pages == 20
+
+
+def test_groq_settings(monkeypatch):
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.delenv("EXTRACTION_MODEL", raising=False)
+    settings = Settings(_env_file=None)
+
+    assert settings.groq_api_key is None
+    assert settings.extraction_model == "openai/gpt-oss-120b"

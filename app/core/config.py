@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     stuck_after_minutes: int = 10
     max_attempts: int = 3
     max_invoice_pages: int = 20
+    groq_api_key: SecretStr | None = None
+    extraction_model: str = "openai/gpt-oss-120b"
 
 
 @lru_cache
