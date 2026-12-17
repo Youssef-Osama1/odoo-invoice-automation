@@ -6,6 +6,9 @@ from app.core.config import Settings, get_settings
 REQUIRED_ENV = {
     "DATABASE_URL": "postgresql+psycopg://user:pass@127.0.0.1:5434/app",
     "TEST_DATABASE_URL": "postgresql+psycopg://user:pass@127.0.0.1:5434/app_test",
+    "ODOO_URL": "http://odoo.example:8069",
+    "ODOO_DB": "company",
+    "ODOO_API_KEY": "odoo-key",
 }
 
 
@@ -59,11 +62,27 @@ def test_reads_database_urls():
     assert settings.test_database_url == REQUIRED_ENV["TEST_DATABASE_URL"]
 
 
-def test_missing_database_url_fails_fast(monkeypatch):
-    monkeypatch.delenv("DATABASE_URL")
+@pytest.mark.parametrize("missing", ["DATABASE_URL", "ODOO_URL", "ODOO_DB", "ODOO_API_KEY"])
+def test_missing_required_setting_fails_fast(monkeypatch, missing):
+    monkeypatch.delenv(missing)
 
-    with pytest.raises(ValidationError, match="database_url"):
+    with pytest.raises(ValidationError, match=missing.lower()):
         Settings(_env_file=None)
+
+
+def test_reads_odoo_values():
+    settings = Settings(_env_file=None)
+
+    assert settings.odoo_url == REQUIRED_ENV["ODOO_URL"]
+    assert settings.odoo_db == REQUIRED_ENV["ODOO_DB"]
+    assert settings.odoo_api_key.get_secret_value() == "odoo-key"
+
+
+def test_odoo_api_key_is_hidden_when_printed():
+    settings = Settings(_env_file=None)
+    printed = f"{settings!r} {settings} {settings.odoo_api_key}"
+
+    assert "odoo-key" not in printed
 
 
 def test_test_database_url_is_optional(monkeypatch):

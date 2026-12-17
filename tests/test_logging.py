@@ -11,6 +11,9 @@ def make_settings(log_level: str) -> Settings:
         _env_file=None,
         log_level=log_level,
         database_url="postgresql+psycopg://user:pass@127.0.0.1:5434/app",
+        odoo_url="http://odoo.example:8069",
+        odoo_db="company",
+        odoo_api_key="odoo-key",
     )
 
 
