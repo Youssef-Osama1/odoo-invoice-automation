@@ -7,6 +7,7 @@ requires-python = ">=3.11"
 dependencies = [
     "alembic>=1.20.1",
     "celery[redis]>=5.7.0",
+    "docling>=2.159.1",
     "fastapi>=0.168.2",
     "google-api-python-client>=2.204.1",
     "google-auth>=2.63.7",

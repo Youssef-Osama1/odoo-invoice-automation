@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     redis_url: str = "redis://127.0.0.1:6379/0"
     stuck_after_minutes: int = 10
     max_attempts: int = 3
+    max_invoice_pages: int = 20
 
 
 @lru_cache

@@ -169,3 +169,9 @@ def test_queue_settings_have_defaults(monkeypatch):
     assert settings.redis_url == "redis://127.0.0.1:6379/0"
     assert settings.stuck_after_minutes == 10
     assert settings.max_attempts == 3
+
+
+def test_max_invoice_pages_defaults_to_20(monkeypatch):
+    monkeypatch.delenv("MAX_INVOICE_PAGES", raising=False)
+
+    assert Settings(_env_file=None).max_invoice_pages == 20
