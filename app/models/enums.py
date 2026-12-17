@@ -33,3 +33,8 @@ class ExceptionType(StrEnum):
     QUANTITY_VARIANCE = "quantity_variance"
     MISSING_FIELDS = "missing_fields"
     EXTRACTION_FAILED = "extraction_failed"
+
+
+class UserRole(StrEnum):
+    CLERK = "clerk"
+    MANAGER = "manager"
