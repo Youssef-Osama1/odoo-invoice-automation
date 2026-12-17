@@ -9,6 +9,7 @@ from app.services.invoice_queue import (
     claim_invoice,
     fail_exhausted_invoices,
     fail_invoice,
+    release_for_retry,
     release_stuck_invoices,
 )
 
@@ -213,3 +214,20 @@ def test_failing_exhausted_first_keeps_them_out_of_release(db_session):
 
     assert fail_exhausted_invoices(db_session, STUCK_AFTER, MAX_ATTEMPTS) == [exhausted]
     assert release_stuck_invoices(db_session, STUCK_AFTER) == [retry]
+
+
+def test_release_for_retry_puts_the_invoice_back_with_the_error(db_session):
+    invoice_id = add_invoice(db_session, status=InvoiceStatus.EXTRACTING, attempts=1)
+
+    assert release_for_retry(db_session, invoice_id, "Groq timed out") is True
+    invoice = reload(db_session, invoice_id)
+    assert invoice.status is InvoiceStatus.RECEIVED
+    assert invoice.error == "Groq timed out"
+    assert invoice.attempts == 1
+
+
+def test_release_for_retry_ignores_finished_invoices(db_session):
+    invoice_id = add_invoice(db_session, status=InvoiceStatus.POSTED)
+
+    assert release_for_retry(db_session, invoice_id, "late") is False
+    assert reload(db_session, invoice_id).status is InvoiceStatus.POSTED

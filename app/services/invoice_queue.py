@@ -62,3 +62,15 @@ def release_stuck_invoices(session: Session, older_than: timedelta) -> list[int]
     invoice_ids = list(session.scalars(statement))
     session.commit()
     return invoice_ids
+
+
+def release_for_retry(session: Session, invoice_id: int, error: str) -> bool:
+    statement = (
+        update(Invoice)
+        .where(Invoice.id == invoice_id, Invoice.status.in_(WORKING_STATUSES))
+        .values(status=InvoiceStatus.RECEIVED, error=error)
+        .returning(Invoice.id)
+    )
+    released = session.scalar(statement) is not None
+    session.commit()
+    return released
