@@ -97,3 +97,20 @@ def test_groq_model_needs_a_key():
 
     with pytest.raises(GroqNotConfigured):
         groq_model(settings, "openai/gpt-oss-120b")
+
+
+def test_misread_iban_is_replaced_by_the_one_printed():
+    markdown = f"{MARKDOWN}\nIBAN: EG05 0000 0000 0000 0000 0001 0010 1"
+    output = {**OUTPUT, "iban": "EG05000000000000000000100101"}
+
+    extraction = extract_invoice(build_extractor(TestModel(custom_output_args=output)), markdown)
+
+    assert extraction.iban == "EG050000000000000000000100101"
+
+
+def test_misread_iban_with_nothing_valid_printed_becomes_null():
+    output = {**OUTPUT, "iban": "EG05000000000000000000100101"}
+
+    extraction = extract_invoice(build_extractor(TestModel(custom_output_args=output)), MARKDOWN)
+
+    assert extraction.iban is None
