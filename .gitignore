@@ -18,3 +18,7 @@ storage/
 # Google OAuth
 credentials.json
 token.json
+
+# Eval data and results
+evals/data/
+evals/results/
