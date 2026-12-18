@@ -67,3 +67,12 @@ def test_converter_runs_ocr_and_tables():
 
     assert options.do_ocr is True
     assert options.do_table_structure is True
+
+
+def test_ocr_runs_on_onnxruntime_not_torch():
+    from docling.datamodel.base_models import InputFormat
+
+    options = build_converter().format_to_options[InputFormat.PDF].pipeline_options
+
+    assert options.ocr_options.kind == "rapidocr"
+    assert options.ocr_options.backend == "onnxruntime"

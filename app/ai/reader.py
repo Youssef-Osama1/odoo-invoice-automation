@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from docling.datamodel.base_models import InputFormat
-from docling.datamodel.pipeline_options import PdfPipelineOptions
+from docling.datamodel.pipeline_options import PdfPipelineOptions, RapidOcrOptions
 from docling.document_converter import DocumentConverter, PdfFormatOption
 
 
@@ -10,7 +10,11 @@ class UnreadableInvoice(Exception):
 
 
 def build_converter() -> DocumentConverter:
-    options = PdfPipelineOptions(do_ocr=True, do_table_structure=True)
+    options = PdfPipelineOptions(
+        do_ocr=True,
+        do_table_structure=True,
+        ocr_options=RapidOcrOptions(backend="onnxruntime"),
+    )
     return DocumentConverter(
         format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=options)}
     )
