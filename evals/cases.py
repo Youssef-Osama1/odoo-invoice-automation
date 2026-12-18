@@ -142,9 +142,9 @@ PARTIES = {
     for vendor in VENDORS
 }
 UNKNOWN_PARTIES = (
-    Party("Nile Thread Works", "000200111", "EG380000000000000000000200111", "Shubra, Cairo"),
-    Party("Delta Denim Co.", "000200222", "EG110000000000000000000200222", "Mahalla, Gharbia"),
-    Party("Cairo Label House", "000200333", "EG810000000000000000000200333", "Downtown, Cairo"),
+    Party("Nile Thread Works", "000200111", "EG210000000000000000000200111", "Shubra, Cairo"),
+    Party("Delta Denim Co.", "000200222", "EG310000000000000000000200222", "Mahalla, Gharbia"),
+    Party("Cairo Label House", "000200333", "EG410000000000000000000200333", "Downtown, Cairo"),
 )
 ORDERS = {po["vendor"]: po for po in PURCHASE_ORDERS}
 CLEAN_GOODS_VENDORS = ("YONYO", "VOID", "KYMA", "DUKE", "VEGA")

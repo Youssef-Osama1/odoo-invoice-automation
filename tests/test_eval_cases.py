@@ -2,6 +2,7 @@ import json
 from collections import Counter
 from decimal import Decimal
 
+from app.ai.iban import iban_is_valid
 from evals.cases import CLEAN, LAYOUTS, SCENARIO_COUNTS, build_cases
 from evals.reference import PO_NAMES
 from scripts.seed_odoo import RECEIPTS
@@ -99,6 +100,11 @@ def test_unreadable_cases_expect_no_fields():
         assert case.blank
         assert case.expected_fields() == {}
         assert case.expected_exceptions == ("extraction_failed",)
+
+
+def test_every_printed_iban_passes_the_checksum():
+    for case in CASES:
+        assert iban_is_valid(case.vendor.iban), case.id
 
 
 def test_manifest_entries_are_plain_json():
