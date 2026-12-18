@@ -14,6 +14,10 @@
 
 Accounts payable automation for GenZ's, a fictional clothing store in Egypt. Supplier invoices arrive by email or upload, get read and checked against Odoo purchase orders and receipts, wait for the right person to approve, and are posted to Odoo as vendor bills.
 
+## Demo
+
+https://github.com/user-attachments/assets/5fe969cd-8e45-4674-96d1-495d17f41c6c
+
 ## How it works
 
 ```
