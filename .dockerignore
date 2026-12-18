@@ -1,0 +1,17 @@
+.git
+.github
+.venv
+.env
+.env.*
+!.env.example
+**/__pycache__
+.pytest_cache
+.ruff_cache
+credentials.json
+token.json
+dashboard
+docker
+evals
+playground
+storage
+tests
