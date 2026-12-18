@@ -134,3 +134,73 @@ def test_report_shows_each_group(reference, data_dir):
     assert "Decision accuracy" in text
     assert "non_po" in text
     assert "BAD AUTO-APPROVED" not in text
+
+
+def test_extractions_are_cached_per_prompt_version(reference, data_dir):
+    entry = next(entry for entry in ENTRIES if entry["scenario"] == "clean_po")
+    calls = []
+
+    def counting(version):
+        def extract(markdown):
+            calls.append(version)
+            return perfect_extraction(BY_ID[markdown])
+
+        return Stages(read=lambda path: path.stem, extract=extract, version=version)
+
+    run_eval(reference, [entry], data_dir, counting("v1"), TOLERANCES)
+    run_eval(reference, [entry], data_dir, counting("v1"), TOLERANCES)
+    run_eval(reference, [entry], data_dir, counting("v2"), TOLERANCES)
+
+    assert calls == ["v1", "v2"]
+
+
+def test_failed_extraction_is_not_cached(reference, data_dir):
+    entry = next(entry for entry in ENTRIES if entry["scenario"] == "clean_po")
+
+    def failing(markdown):
+        raise RuntimeError("down")
+
+    stages = Stages(read=lambda path: path.stem, extract=failing, pause=lambda seconds: None)
+    run_eval(reference, [entry], data_dir, stages, TOLERANCES)
+
+    assert not (data_dir / "extractions").exists()
+
+
+def test_run_stops_when_the_daily_quota_runs_out(reference, data_dir):
+    entries = [entry for entry in ENTRIES if entry["expected"]["fields"]][:3]
+    calls = []
+
+    def extract(markdown):
+        calls.append(markdown)
+        if len(calls) == 2:
+            raise RuntimeError("Rate limit reached on requests per day")
+        return perfect_extraction(BY_ID[markdown])
+
+    stages = Stages(
+        read=lambda path: path.stem,
+        extract=extract,
+        out_of_quota=lambda error: "per day" in str(error),
+        pause=lambda seconds: None,
+    )
+
+    outcomes = run_eval(reference, entries, data_dir, stages, TOLERANCES)
+
+    assert len(outcomes) == 1
+    assert len(calls) == 2
+
+
+def test_daily_limit_is_told_apart_from_a_short_rate_limit():
+    from pydantic_ai.exceptions import ModelRateLimitError
+
+    from evals.run import is_daily_limit
+
+    daily = ModelRateLimitError(
+        "gpt", "status_code: 429", body={"error": {"message": "on requests per day (RPD)"}}
+    )
+    minute = ModelRateLimitError(
+        "gpt", "status_code: 429", body={"error": {"message": "on tokens per minute (TPM)"}}
+    )
+
+    assert is_daily_limit(daily)
+    assert not is_daily_limit(minute)
+    assert not is_daily_limit(RuntimeError("per day"))

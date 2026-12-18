@@ -1,4 +1,5 @@
 import argparse
+import hashlib
 import json
 import logging
 import time
@@ -8,10 +9,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from pydantic_ai.exceptions import ModelRateLimitError
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
-from app.ai.extractor import build_extractor, extract_invoice
+from app.ai.extractor import INSTRUCTIONS, build_extractor, extract_invoice
 from app.ai.models import groq_model
 from app.ai.reader import UnreadableInvoice, build_converter, pdf_to_markdown
 from app.core.config import get_settings
@@ -38,7 +40,19 @@ RETRY_PAUSE_SECONDS = 10
 class Stages:
     read: Callable[[Path], str]
     extract: Callable[[str], InvoiceExtraction]
+    version: str = "test"
+    out_of_quota: Callable[[Exception], bool] = lambda error: False
     pause: Callable[[float], None] = time.sleep
+
+
+class OutOfQuota(Exception):
+    pass
+
+
+def is_daily_limit(error: Exception) -> bool:
+    if not isinstance(error, ModelRateLimitError):
+        return False
+    return "per day" in f"{error} {error.body}"
 
 
 def read_markdown(stages: Stages, pdf: Path, cache_dir: Path) -> str:
@@ -51,11 +65,27 @@ def read_markdown(stages: Stages, pdf: Path, cache_dir: Path) -> str:
     return markdown
 
 
+def extraction_key(stages: Stages, markdown: str) -> str:
+    return hashlib.sha256(f"{stages.version}\n{markdown}".encode()).hexdigest()
+
+
+def extract_cached(stages: Stages, markdown: str, cache_dir: Path) -> InvoiceExtraction:
+    cached = cache_dir / f"{extraction_key(stages, markdown)}.json"
+    if cached.is_file():
+        return InvoiceExtraction.model_validate_json(cached.read_text(encoding="utf-8"))
+    extraction = extract_with_retries(stages, markdown)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    cached.write_text(extraction.model_dump_json(), encoding="utf-8")
+    return extraction
+
+
 def extract_with_retries(stages: Stages, markdown: str) -> InvoiceExtraction:
     for attempt in range(1, EXTRACT_TRIES + 1):
         try:
             return stages.extract(markdown)
-        except Exception:
+        except Exception as error:
+            if stages.out_of_quota(error):
+                raise OutOfQuota(str(error)) from error
             if attempt == EXTRACT_TRIES:
                 raise
             logger.warning("Extraction attempt %s failed, retrying", attempt, exc_info=True)
@@ -132,10 +162,14 @@ def run_case(
     try:
         try:
             markdown = read_markdown(stages, pdf, data_dir / "markdown")
-            outcome: InvoiceExtraction | UnreadableInvoice = extract_with_retries(stages, markdown)
+            outcome: InvoiceExtraction | UnreadableInvoice = extract_cached(
+                stages, markdown, data_dir / "extractions"
+            )
         except UnreadableInvoice as error:
             outcome = error
         result = check_case(session, entry, data, outcome, tolerances)
+    except OutOfQuota:
+        raise
     except Exception as error:
         logger.exception("Case %s failed", entry["id"])
         result = {"error": f"{type(error).__name__}: {error}"}
@@ -153,7 +187,11 @@ def run_eval(
 ) -> list[tuple[dict, dict, CaseScore]]:
     outcomes = []
     for entry in entries:
-        result = run_case(session, entry, data_dir, stages, tolerances)
+        try:
+            result = run_case(session, entry, data_dir, stages, tolerances)
+        except OutOfQuota as error:
+            logger.error("Stopped at %s, the model quota ran out: %s", entry["id"], error)
+            break
         score = score_case(entry, result)
         on_case(score)
         outcomes.append((entry, result, score))
@@ -236,6 +274,8 @@ def build_stages() -> Stages:
     return Stages(
         read=lambda path: pdf_to_markdown(converter, path, settings.max_invoice_pages),
         extract=lambda markdown: extract_invoice(agent, markdown),
+        version=f"{settings.extraction_model}\n{INSTRUCTIONS}",
+        out_of_quota=is_daily_limit,
     )
 
 
@@ -275,6 +315,13 @@ def main() -> None:
         flush_tracing()
         engine.dispose()
 
+    if len(outcomes) < len(entries):
+        print(
+            f"\nStopped after {len(outcomes)} of {len(entries)} cases: the model quota ran out. "
+            "Run again later, finished cases are cached."
+        )
+    if not outcomes:
+        return
     groups = summarize_groups([score for _, _, score in outcomes])
     print()
     print(report(groups))
