@@ -1,0 +1,98 @@
+name: odoo-invoice-automation-prod
+
+x-app: &app
+  build: .
+  image: odoo-invoice-automation
+  env_file: .env
+  environment:
+    DATABASE_URL: ${PROD_DATABASE_URL:-postgresql+psycopg://postgres:postgres@db:5432/invoice_automation}
+    REDIS_URL: redis://redis:6379/0
+    ODOO_URL: ${PROD_ODOO_URL:-http://host.docker.internal:8069}
+    STORAGE_DIR: /app/storage/invoices
+    ENVIRONMENT: production
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+  volumes:
+    - invoices:/app/storage
+  restart: unless-stopped
+
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: invoice_automation
+    volumes:
+      - prod_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d invoice_automation"]
+      interval: 5s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+    restart: unless-stopped
+
+  migrate:
+    <<: *app
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    <<: *app
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
+      interval: 10s
+      retries: 5
+
+  worker:
+    <<: *app
+    command: ["celery", "-A", "app.worker.celery_app", "worker", "--loglevel=INFO", "--concurrency=2"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  poller:
+    <<: *app
+    command: ["python", "-m", "app.worker.poller"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  web:
+    build: ./dashboard
+    image: odoo-invoice-dashboard
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy_data:/data
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  prod_pgdata:
+  invoices:
+  caddy_data:
